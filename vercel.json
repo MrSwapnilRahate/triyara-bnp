@@ -3,7 +3,7 @@
   "crons": [
     {
       "path": "/api/cron/expiry",
-      "schedule": "0 2 * * *"
+      "schedule": "30 20 * * *"
     }
   ]
 }
