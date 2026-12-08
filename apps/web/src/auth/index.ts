@@ -45,25 +45,35 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         const key = email.toLowerCase()
 
-        if (!loginLimiter.check(key).allowed) {
+        // Asked without recording. Recording here would mean every refused
+        // retry pushed the window forward, so somebody who kept trying held
+        // their own block open indefinitely and the fifteen minutes never
+        // elapsed for them.
+        if (!loginLimiter.peek(key).allowed) {
           logger.warn({ email }, 'Login rate limit exceeded')
           throw new TooManyAttempts()
         }
 
         const user = await userRepository.findByEmail(email)
-        if (!user || user.status !== 'ACTIVE') return null
+        // Counted even though there is no account, so the limiter cannot be
+        // used to tell which addresses are registered.
+        if (!user || user.status !== 'ACTIVE') {
+          loginLimiter.record(key)
+          return null
+        }
 
         const valid = await verifyPassword(password, user.passwordHash)
-        if (!valid) return null
+        if (!valid) {
+          loginLimiter.record(key)
+          return null
+        }
 
-        // The budget exists to stop guessing, and this was not a guess. Without
-        // this, the five attempts were five sign-ins rather than five failures:
-        // somebody who signed in from a second device, or after clearing
-        // cookies, spent the same allowance as an attacker and was locked out
-        // of their own account for a quarter of an hour. Clearing on success is
-        // what makes the limit count only what it is meant to count, and it
-        // takes nothing away - an attacker who reaches this line already has
-        // the password.
+        // Only failures are counted, so the budget is spent by guessing and not
+        // by signing in. Without this the five attempts were five sign-ins
+        // rather than five failures: somebody signing in from a second device,
+        // or after clearing cookies, spent an attacker's allowance and was
+        // locked out of their own account for a quarter of an hour. Clearing
+        // takes nothing away - whoever reaches this line has the password.
         loginLimiter.reset(key)
 
         await userRepository.markLogin(user.id)
