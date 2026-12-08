@@ -216,6 +216,8 @@ function ExchangeRatesCard({ canManage }: { canManage: boolean }) {
   const [to, setTo] = useState('')
   const [rate, setRate] = useState('')
   const [effectiveFrom, setEffectiveFrom] = useState('')
+  /** Which rate's close date is being chosen, and the date chosen. */
+  const [closing, setClosing] = useState<{ id: string; on: string } | null>(null)
 
   async function add() {
     try {
@@ -239,9 +241,22 @@ function ExchangeRatesCard({ canManage }: { canManage: boolean }) {
     }
   }
 
-  async function closeRate(row: ExchangeRate) {
+  /**
+   * Ends a rate on a date the operator chooses, not simply now.
+   *
+   * Closing at the current moment is the wrong default when the replacement
+   * starts later: between the two there is no rate covering the pair, and
+   * `findRateOn` returns nothing - so a quotation in that pair cannot be
+   * priced at all until the new rate begins. Choosing the date lets the close
+   * meet the replacement exactly, leaving no gap.
+   */
+  async function closeRate(row: ExchangeRate, on: string) {
     try {
-      await close.mutateAsync({ id: row.id, effectiveTo: new Date().toISOString() })
+      // Parsed as a plain date, then sent as an instant. The API refuses a
+      // close at or before the rate opened, and refuses a rate that is already
+      // closed; this only stops the obvious mistakes before the round trip.
+      await close.mutateAsync({ id: row.id, effectiveTo: new Date(on).toISOString() })
+      setClosing(null)
       toast.success('Rate closed. Quotations already priced are unchanged.')
     } catch (error) {
       const described = describeApiError(error)
@@ -261,7 +276,9 @@ function ExchangeRatesCard({ canManage }: { canManage: boolean }) {
         <p className="text-xs text-content-muted">
           A quotation converts at the rate whose window covers the day it was priced. Correcting a
           rate therefore means closing the current one and adding its replacement — editing the
-          figure in place would restate offers already sent.
+          figure in place would restate offers already sent. Closing is once and for all: a closed
+          rate cannot be reopened or moved. Choose a close date that meets the replacement&rsquo;s
+          start, or the pair has no rate in between and cannot be quoted.
         </p>
 
         {rates.isError ? (
@@ -297,15 +314,53 @@ function ExchangeRatesCard({ canManage }: { canManage: boolean }) {
                       {open ? 'Current' : 'Closed'}
                     </Badge>
                     {canManage && open ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={close.isPending}
-                        onClick={() => void closeRate(row)}
-                      >
-                        Close
-                      </Button>
+                      closing?.id === row.id ? (
+                        <span className="flex items-center gap-gap-xs">
+                          <Label htmlFor={`close-on-${row.id}`} className="sr-only">
+                            Close this rate on
+                          </Label>
+                          <Input
+                            id={`close-on-${row.id}`}
+                            type="date"
+                            value={closing.on}
+                            onChange={(e) => setClosing({ id: row.id, on: e.target.value })}
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={
+                              close.isPending ||
+                              closing.on === '' ||
+                              // The API refuses this too; stopping it here
+                              // saves a round trip and names the problem.
+                              new Date(closing.on) <= new Date(row.effectiveFrom)
+                            }
+                            onClick={() => void closeRate(row, closing.on)}
+                          >
+                            Confirm
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setClosing(null)}
+                          >
+                            Cancel
+                          </Button>
+                        </span>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={close.isPending}
+                          onClick={() =>
+                            setClosing({ id: row.id, on: new Date().toISOString().slice(0, 10) })
+                          }
+                        >
+                          Close
+                        </Button>
+                      )
                     ) : null}
                   </div>
                 </li>

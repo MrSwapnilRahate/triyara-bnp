@@ -28,6 +28,23 @@ import type { QuotationExpirySweep } from '../quotation/quotation.service'
  * row is a job that stops running.
  */
 
+/**
+ * NOT DONE HERE, deliberately: a verification does not lapse when the document
+ * that supported it does.
+ *
+ * `verificationRepository.markExpired` selects on the verification's own
+ * `expiresAt` and nothing else, so a supplier stays verified even after the
+ * certificate the verification was granted on has expired. That is arguably
+ * wrong - the evidence has gone - but deciding it is a product question, not a
+ * scheduling one: it changes what "verified" means, how long it lasts, and
+ * whether a lapsed document should instead reopen the verification for review
+ * rather than end it.
+ *
+ * Raised in review on PR #172 and left as a separate decision rather than
+ * folded into wiring the sweep up, because this change was meant to make the
+ * existing rules run, not to write new ones.
+ */
+
 /** The system identity a scheduled sweep acts as. Never a real user. */
 export const EXPIRY_SWEEP_ACTOR_ID = 'system:expiry-sweep'
 
@@ -113,21 +130,32 @@ export function createExpirySweepService(deps: ExpirySweepDeps) {
 
       for (const organizationId of organizationIds) {
         const ctx = systemContext(organizationId, requestId)
+
+        // Accumulated as each sweep returns, not assembled at the end. The
+        // three run in sequence and each commits as it goes, so if the third
+        // throws the first two have already lapsed real records. Reporting
+        // zeros for the whole tenant would then describe work that happened as
+        // work that did not, and an operator reading the log would go looking
+        // for records the sweep had in fact already dealt with.
+        let documents = 0
+        let verifications = 0
+        let quotations: QuotationExpirySweep = { due: 0, expired: 0, skipped: 0 }
+
         try {
           // Sequential within a tenant. These touch overlapping records - an
           // expired document is exactly what should stop counting towards a
           // verification - and running them in order means the verification
           // sweep sees the documents this pass has already lapsed.
-          const documents = await deps.documents.markExpired(ctx)
-          const verifications = await deps.verifications.markExpired(ctx)
-          const quotations = await deps.quotations.expireDue(ctx)
+          documents = await deps.documents.markExpired(ctx)
+          verifications = await deps.verifications.markExpired(ctx)
+          quotations = await deps.quotations.expireDue(ctx)
           results.push({ organizationId, documents, verifications, quotations })
         } catch (error) {
           results.push({
             organizationId,
-            documents: 0,
-            verifications: 0,
-            quotations: { due: 0, expired: 0, skipped: 0 },
+            documents,
+            verifications,
+            quotations,
             error: error instanceof Error ? error.message : String(error),
           })
         }

@@ -4,6 +4,7 @@ import type {
   PaymentTermRecord,
   QuotationReferenceRepository,
 } from '@triyara/db'
+import { ConflictError } from '@triyara/lib'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -187,6 +188,20 @@ describe('exchange rates', () => {
   it('reports a missing rate as not found', async () => {
     const svc = service({ findExchangeRate: async () => null })
     await expect(svc.getExchangeRate(ctxFor(['ADMIN']), 'nope')).rejects.toThrow(/not found/i)
+  })
+
+  // Regression: the repository is where the refusal lives, so the service must
+  // surface it rather than swallow it.
+  it('surfaces the refusal when the rate is already closed', async () => {
+    const svc = service({
+      closeExchangeRate: async () => {
+        throw new ConflictError('This rate is already closed.')
+      },
+    })
+
+    await expect(
+      svc.closeExchangeRate(ctxFor(['ADMIN']), 'x1', { effectiveTo: new Date('2026-06-01') }),
+    ).rejects.toThrow(/already closed/i)
   })
 
   it('offers no way to overwrite a rate', () => {

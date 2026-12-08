@@ -736,4 +736,29 @@ describe('scheduled expiry sweep', () => {
     const svc = service({ repo: { listDueForExpiry: async () => [] } })
     await expect(svc.expireDue(ctxFor(['READ_ONLY']))).rejects.toThrow()
   })
+
+  // End to end through a real service: the scheduled sweep acts as a sentinel,
+  // and the event it emits must say the system did it. Every non-null actor id
+  // used to be classified as a user, so the activity feed reported the nightly
+  // sweep as "a user" having lapsed the offer.
+  it('emits an event attributed to the system when the sweep is the actor', async () => {
+    const sink: DomainEvent[] = []
+    const svc = service({
+      sink,
+      repo: {
+        listDueForExpiry: async () => [{ id: 'q1', version: 1 }],
+        findById: async () => makeQuotation({ status: 'SENT' }),
+        transition: async () => makeQuotation({ status: 'EXPIRED' }),
+      },
+    })
+
+    const sweepCtx = ctxFor(['ADMIN'])
+    await svc.expireDue({
+      ...sweepCtx,
+      user: { ...sweepCtx.user, id: 'system:expiry-sweep' },
+    })
+
+    const expired = sink.find((e) => e.type === 'quotation.expired')
+    expect(expired?.actor).toEqual({ type: 'system', id: 'system:expiry-sweep' })
+  })
 })

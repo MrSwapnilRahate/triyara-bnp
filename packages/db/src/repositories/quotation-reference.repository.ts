@@ -283,9 +283,18 @@ export const quotationReferenceRepository = {
    * Closing the window leaves every historical lookup answering exactly as it
    * did and only stops the rate applying from `effectiveTo` onward.
    *
+   * ONCE ONLY. A rate that already has an `effectiveTo` is refused, because
+   * moving an existing end date is not closing a window - it is rewriting one.
+   * Pushing it later makes this rate answer for dates another rate may already
+   * have priced; pulling it earlier takes away dates it did price. Either way
+   * `findRateOn` starts giving a different answer for days in the past, which
+   * is precisely what closing rather than editing was chosen to avoid. A rate
+   * closed by mistake is corrected by opening its replacement, not by reopening
+   * it.
+   *
    * No `expectedVersion`: this model carries no version column, because it is
-   * append-mostly and its real guard is the database's own exclusion
-   * constraint on overlapping windows.
+   * append-mostly and its real guards are the refusal above and the database's
+   * own exclusion constraint on overlapping windows.
    */
   async closeExchangeRate(
     ctx: MutationCtx,
@@ -298,6 +307,12 @@ export const quotationReferenceRepository = {
         select: rateSelect,
       })
       if (!before) throw new NotFoundError('Exchange rate not found.')
+      if (before.effectiveTo !== null) {
+        throw new ConflictError(
+          'This rate is already closed. Open a replacement rate rather than moving this one, ' +
+            'so quotations already priced keep converting at what they were priced with.',
+        )
+      }
       if (effectiveTo <= before.effectiveFrom) {
         throw new ConflictError('A rate cannot stop applying before it started.')
       }

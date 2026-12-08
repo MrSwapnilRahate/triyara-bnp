@@ -312,6 +312,47 @@ describe.skipIf(!process.env.DATABASE_URL)('quotation reference API (integration
       expect(after.effectiveTo).toContain('2026-07-01')
     })
 
+    // Regression: closing was not once-and-for-all. A second PATCH could move
+    // an existing `effectiveTo`, which changes which dates `findRateOn`
+    // resolves to this rate - restating conversions on offers already sent.
+    it('refuses a second close, and leaves the first one standing', async () => {
+      const p = pair()
+      const created = await createRate(
+        req(
+          '/api/v1/exchange-rates',
+          json({ ...p, rate: 83.25, effectiveFrom: '2026-01-01T00:00:00.000Z' }),
+        ),
+      )
+      const rate = (await body(created)).data as unknown as { id: string }
+      const params = { params: Promise.resolve({ id: rate.id }) }
+
+      const first = await patchRate(
+        req(`/api/v1/exchange-rates/${rate.id}`, {
+          ...json({ effectiveTo: '2026-07-01T00:00:00.000Z' }),
+          method: 'PATCH',
+        }),
+        params,
+      )
+      expect(first.status).toBe(200)
+
+      for (const attempt of ['2026-09-01T00:00:00.000Z', '2026-03-01T00:00:00.000Z']) {
+        const again = await patchRate(
+          req(`/api/v1/exchange-rates/${rate.id}`, {
+            ...json({ effectiveTo: attempt }),
+            method: 'PATCH',
+          }),
+          params,
+        )
+        expect(again.status).toBe(409)
+      }
+
+      // Unmoved, in both directions.
+      const after = await getRate(req(`/api/v1/exchange-rates/${rate.id}`), params)
+      expect(
+        ((await body(after)).data as unknown as { effectiveTo: string }).effectiveTo,
+      ).toContain('2026-07-01')
+    })
+
     it('refuses closing a window before it opened', async () => {
       const p = pair()
       const created = await createRate(
