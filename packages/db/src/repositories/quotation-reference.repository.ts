@@ -67,6 +67,26 @@ export interface ListReferenceParams {
   cursor?: string
 }
 
+/**
+ * Whether an error is the database refusing an overlapping rate window.
+ *
+ * Postgres raises 23P01 for an exclusion constraint, and Prisma has no mapped
+ * code for it - so it arrives as `PrismaClientUnknownRequestError` with the
+ * SQLSTATE only in the message, not as the `PrismaClientKnownRequestError`
+ * that a unique violation (P2002) produces. Checking only for the latter is
+ * why adding an overlapping rate answered 500 instead of 409: the constraint
+ * did its job and the API reported it as a server fault.
+ */
+function isOverlappingWindow(error: unknown): boolean {
+  if (error instanceof P.PrismaClientKnownRequestError) {
+    return (error.meta?.code as string | undefined) === '23P01'
+  }
+  if (error instanceof P.PrismaClientUnknownRequestError) {
+    return error.message.includes('23P01') || error.message.includes('exclusion constraint')
+  }
+  return false
+}
+
 export const quotationReferenceRepository = {
   // ---- Payment terms ----
 
@@ -193,6 +213,11 @@ export const quotationReferenceRepository = {
       if (error instanceof P.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new ConflictError('A rate for that pair and effective date already exists.')
       }
+      if (isOverlappingWindow(error)) {
+        throw new ConflictError(
+          'That window overlaps an existing rate for the same pair. Close the current rate first.',
+        )
+      }
       throw error
     }
   },
@@ -239,6 +264,68 @@ export const quotationReferenceRepository = {
       items,
       nextCursor: rows.length > params.limit ? encodeCursor(items[items.length - 1]!.id) : null,
     }
+  },
+
+  findExchangeRate(organizationId: string, id: string): Promise<ExchangeRateRecord | null> {
+    return prisma.exchangeRate.findFirst({ where: { id, organizationId }, select: rateSelect })
+  },
+
+  /**
+   * Ends a rate's validity at a point in time.
+   *
+   * This is what "deactivate" means for a temporal record. A rate is not a
+   * switch: `findRateOn` picks the row whose window contains the date being
+   * priced, so a quotation raised last month must keep finding last month's
+   * rate. Deleting one, or flipping a flag that `findRateOn` consulted, would
+   * change what an existing quotation converts at - which is a different
+   * number on a document somebody has already been sent.
+   *
+   * Closing the window leaves every historical lookup answering exactly as it
+   * did and only stops the rate applying from `effectiveTo` onward.
+   *
+   * No `expectedVersion`: this model carries no version column, because it is
+   * append-mostly and its real guard is the database's own exclusion
+   * constraint on overlapping windows.
+   */
+  async closeExchangeRate(
+    ctx: MutationCtx,
+    id: string,
+    effectiveTo: Date,
+  ): Promise<ExchangeRateRecord> {
+    return prisma.$transaction(async (tx) => {
+      const before = await tx.exchangeRate.findFirst({
+        where: { id, organizationId: ctx.organizationId },
+        select: rateSelect,
+      })
+      if (!before) throw new NotFoundError('Exchange rate not found.')
+      if (effectiveTo <= before.effectiveFrom) {
+        throw new ConflictError('A rate cannot stop applying before it started.')
+      }
+
+      try {
+        await tx.exchangeRate.update({ where: { id }, data: { effectiveTo } })
+      } catch (error) {
+        // The exclusion constraint. Closing a window can only ever shrink it,
+        // so this means another rate already occupies the range being left.
+        if (isOverlappingWindow(error)) {
+          throw new ConflictError('That window overlaps another rate for the same pair.')
+        }
+        throw error
+      }
+
+      const after = await tx.exchangeRate.findUniqueOrThrow({ where: { id }, select: rateSelect })
+      await writeAudit(tx, {
+        organizationId: ctx.organizationId,
+        actorId: ctx.actorId,
+        requestId: ctx.requestId,
+        entityType: 'ExchangeRate',
+        entityId: id,
+        action: 'exchange_rate.closed',
+        before: { effectiveTo: before.effectiveTo },
+        after: { effectiveTo: after.effectiveTo },
+      })
+      return after
+    })
   },
 }
 

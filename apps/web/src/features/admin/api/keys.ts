@@ -5,6 +5,13 @@ export const adminKeys = {
   trends: (window: string) => [...adminKeys.all, 'trends', window] as const,
   audit: (query: Record<string, unknown>) => [...adminKeys.all, 'audit', query] as const,
   organization: () => [...adminKeys.all, 'organization'] as const,
+
+  // Commercial reference data. Separate subtrees so adding a rate does not
+  // refetch the terms list an operator is in the middle of editing.
+  paymentTerms: (query: Record<string, unknown>) =>
+    [...adminKeys.all, 'payment-terms', query] as const,
+  exchangeRates: (query: Record<string, unknown>) =>
+    [...adminKeys.all, 'exchange-rates', query] as const,
   profile: () => [...adminKeys.all, 'profile'] as const,
   /** Own verification standing. Separate from `profile`: a different record. */
   emailVerification: () => [...adminKeys.all, 'email-verification'] as const,

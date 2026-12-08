@@ -12,7 +12,12 @@ import type {
   TaxData,
 } from '@triyara/db'
 import { type EventBus, makeEvent } from '@triyara/events'
-import { ConflictError, NotFoundError, ValidationError } from '@triyara/lib'
+import {
+  ConflictError,
+  NotFoundError,
+  PreconditionFailedError,
+  ValidationError,
+} from '@triyara/lib'
 import type {
   CreateQuotationDto,
   ListQuotationsQuery,
@@ -62,6 +67,20 @@ interface RepricedConditions {
 //   3. Cost and margin are internal; exposing them needs `manage Quotation`.
 
 export type QuotationServiceCtx = AuthContext & { requestId?: string }
+
+/**
+ * What one pass of the scheduled expiry sweep did.
+ *
+ * `skipped` is not an error count. It is the offers that moved between being
+ * read and being written - accepted, rejected or already lapsed - and reporting
+ * it separately is what lets an operator tell a quiet sweep from a contended
+ * one without reading the log.
+ */
+export interface QuotationExpirySweep {
+  readonly due: number
+  readonly expired: number
+  readonly skipped: number
+}
 
 export interface QuotationServiceDeps {
   repo: QuotationRepository
@@ -745,6 +764,52 @@ export function createQuotationService({
         validUntil: current.validUntil,
       })
       return redact(ctx, updated)
+    },
+
+    /**
+     * Lapses every offer in this organization whose validity has run out.
+     *
+     * The scheduled counterpart of `expire` above, and deliberately built on
+     * it rather than beside it: the transition table, the CANCELLED approval
+     * marker and the `quotation.expired` event are the rules for lapsing an
+     * offer, and a sweep with its own copy of them would be a second set to
+     * keep in step.
+     *
+     * Idempotent, and safe to run twice at once. Each offer is expired against
+     * the version it was read with, so a sweep racing another sweep - or
+     * racing somebody accepting the offer in the application - loses: the
+     * second writer's `If-Match` no longer matches and the row is left alone.
+     * That is the outcome we want. A buyer accepting at the last moment beats
+     * the clock, and the offer they accepted is not quietly lapsed underneath
+     * them.
+     *
+     * Conflicts are therefore counted, not thrown. One quotation that moved
+     * under us is not a failed sweep, and the remaining offers still need
+     * lapsing.
+     */
+    async expireDue(ctx: QuotationServiceCtx): Promise<QuotationExpirySweep> {
+      assertAbility(ctx, 'update', 'Quotation')
+      const due = await repo.listDueForExpiry(ctx.organizationId)
+
+      let expired = 0
+      let skipped = 0
+      for (const candidate of due) {
+        try {
+          await this.expire(ctx, candidate.id, candidate.version, 'Validity period elapsed.')
+          expired += 1
+        } catch (error) {
+          // Moved by someone else between the read and the write, or no longer
+          // in a status that may lapse. Both mean this offer is not ours to
+          // expire; neither means the sweep failed.
+          if (error instanceof ConflictError || error instanceof PreconditionFailedError) {
+            skipped += 1
+            continue
+          }
+          throw error
+        }
+      }
+
+      return { due: due.length, expired, skipped }
     },
 
     /**

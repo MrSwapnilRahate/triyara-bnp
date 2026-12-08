@@ -139,6 +139,14 @@ export {
   type DocumentServiceDeps,
 } from './document/document.service'
 export {
+  createExpirySweepService,
+  EXPIRY_SWEEP_ACTOR_ID,
+  type ExpirySweepDeps,
+  type ExpirySweepReport,
+  type ExpirySweepService,
+  type OrganizationExpiryResult,
+} from './maintenance/expiry.service'
+export {
   generateNotifications,
   type NotificationGenDeps,
   type OrgUserLookup,
@@ -195,6 +203,7 @@ export {
 } from './portal/portal-context.service'
 export {
   createQuotationService,
+  type QuotationExpirySweep,
   type QuotationService,
   type QuotationServiceCtx,
   type QuotationServiceDeps,
@@ -209,6 +218,13 @@ export {
   type PricingTax,
   round4,
 } from './quotation/quotation-pricing'
+export {
+  createQuotationReferenceService,
+  type ListReferenceQuery,
+  type QuotationReferenceCtx,
+  type QuotationReferenceDeps,
+  type QuotationReferenceService,
+} from './quotation/quotation-reference.service'
 export {
   createQuoteRequestService,
   type PublicQuoteRequestCtx,

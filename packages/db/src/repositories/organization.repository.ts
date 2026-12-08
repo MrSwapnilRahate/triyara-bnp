@@ -29,6 +29,20 @@ export const organizationRepository = {
   },
 
   /**
+   * Every tenant, for jobs that must visit all of them.
+   *
+   * Ids only, and ordered, so a scheduled sweep walks tenants in a stable
+   * order and its log can be compared between runs. There is no session behind
+   * such a job to take an organization from, which is the whole reason this
+   * exists - but it is also why nothing request-scoped should ever call it.
+   */
+  listIds(): Promise<string[]> {
+    return prisma.organization
+      .findMany({ select: { id: true }, orderBy: { createdAt: 'asc' } })
+      .then((rows) => rows.map((row) => row.id))
+  },
+
+  /**
    * Updates the tenant's display settings. `slug` is deliberately absent: it is
    * the tenant's stable handle, referenced by seeds and fixtures, and changing
    * it would silently break anything holding the old one.

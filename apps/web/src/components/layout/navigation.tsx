@@ -5,6 +5,7 @@ import {
   Bell,
   BellRing,
   Building2,
+  Coins,
   FileSearch,
   FileText,
   FolderTree,
@@ -120,6 +121,15 @@ export const NAVIGATION: GuardedGroup[] = [
         label: 'Organization',
         href: '/admin/organization',
         icon: <Building2 />,
+        requires: { action: 'manage', subject: 'Organization' },
+      },
+      {
+        // Payment terms and FX rates. Gated the same as Organization, because
+        // it is the same kind of thing: configuration that decides what every
+        // future quotation is worth.
+        label: 'Reference data',
+        href: '/admin/reference-data',
+        icon: <Coins />,
         requires: { action: 'manage', subject: 'Organization' },
       },
       {

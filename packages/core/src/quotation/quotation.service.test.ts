@@ -633,3 +633,107 @@ describe('list', () => {
     })
   })
 })
+
+describe('scheduled expiry sweep', () => {
+  it('expires every offer whose validity has run out', async () => {
+    const expired: Array<{ id: string; version: number }> = []
+    const svc = service({
+      repo: {
+        listDueForExpiry: async () => [
+          { id: 'q1', version: 3 },
+          { id: 'q2', version: 7 },
+        ],
+        findById: async () => makeQuotation({ status: 'SENT' }),
+        transition: async (_ctx, id, version) => {
+          expired.push({ id, version })
+          return makeQuotation({ id, status: 'EXPIRED' })
+        },
+      },
+    })
+
+    const report = await svc.expireDue(ctxFor(['ADMIN']))
+
+    expect(report).toEqual({ due: 2, expired: 2, skipped: 0 })
+    // Each is expired against the version it was read with, which is what makes
+    // the sweep lose a race rather than overwrite the winner.
+    expect(expired).toEqual([
+      { id: 'q1', version: 3 },
+      { id: 'q2', version: 7 },
+    ])
+  })
+
+  it('leaves an offer alone when somebody moved it first', async () => {
+    // The buyer accepted between the read and the write. `expire` refuses the
+    // transition, and the sweep must treat that as somebody else's decision
+    // rather than as a failure.
+    const svc = service({
+      repo: {
+        listDueForExpiry: async () => [{ id: 'q1', version: 3 }],
+        findById: async () => makeQuotation({ status: 'ACCEPTED' }),
+      },
+    })
+
+    const report = await svc.expireDue(ctxFor(['ADMIN']))
+
+    expect(report).toEqual({ due: 1, expired: 0, skipped: 1 })
+  })
+
+  it('carries on after a conflict and still expires the rest', async () => {
+    const svc = service({
+      repo: {
+        listDueForExpiry: async () => [
+          { id: 'gone', version: 1 },
+          { id: 'live', version: 1 },
+        ],
+        findById: async (_org, id) =>
+          makeQuotation({ id, status: id === 'gone' ? 'REJECTED' : 'SENT' }),
+        transition: async (_ctx, id) => makeQuotation({ id, status: 'EXPIRED' }),
+      },
+    })
+
+    const report = await svc.expireDue(ctxFor(['ADMIN']))
+
+    expect(report).toEqual({ due: 2, expired: 1, skipped: 1 })
+  })
+
+  it('does nothing on a second pass, because nothing is due any more', async () => {
+    let swept = false
+    const svc = service({
+      repo: {
+        // The first pass expires the row, so the query no longer returns it.
+        listDueForExpiry: async () => {
+          if (swept) return []
+          swept = true
+          return [{ id: 'q1', version: 1 }]
+        },
+        findById: async () => makeQuotation({ status: 'SENT' }),
+        transition: async () => makeQuotation({ status: 'EXPIRED' }),
+      },
+    })
+    const ctx = ctxFor(['ADMIN'])
+
+    expect(await svc.expireDue(ctx)).toEqual({ due: 1, expired: 1, skipped: 0 })
+    expect(await svc.expireDue(ctx)).toEqual({ due: 0, expired: 0, skipped: 0 })
+  })
+
+  it('emits one quotation.expired event per offer actually lapsed', async () => {
+    const sink: DomainEvent[] = []
+    const svc = service({
+      sink,
+      repo: {
+        listDueForExpiry: async () => [{ id: 'q1', version: 1 }],
+        findById: async () => makeQuotation({ status: 'SENT' }),
+        transition: async () => makeQuotation({ status: 'EXPIRED' }),
+      },
+    })
+
+    await svc.expireDue(ctxFor(['ADMIN']))
+
+    expect(sink.filter((e) => e.type === 'quotation.expired')).toHaveLength(1)
+  })
+
+  it('refuses a caller who may not update a quotation', async () => {
+    const svc = service({ repo: { listDueForExpiry: async () => [] } })
+    await expect(svc.expireDue(ctxFor(['READ_ONLY']))).rejects.toThrow()
+  })
+})
