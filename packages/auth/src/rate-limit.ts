@@ -1,5 +1,18 @@
 export interface RateLimiter {
   check(key: string): { allowed: boolean; remaining: number; resetAt: number }
+  /**
+   * Forgets a key's attempts.
+   *
+   * For a limiter that guards an operation which can succeed or fail, the
+   * attempts worth counting are the failed ones. `check` cannot know which it
+   * was - the answer arrives afterwards - so the caller clears the key once the
+   * attempt turns out to have been legitimate.
+   *
+   * Callers that are rationing a resource rather than guarding a secret, like
+   * the write and public-submission limiters, simply never call this: for them
+   * every attempt counts, successful or not.
+   */
+  reset(key: string): void
 }
 
 // In-memory sliding-window limiter. Fine for a single instance / dev; swap for a
@@ -15,6 +28,10 @@ export function createInMemoryRateLimiter(limit: number, windowMs: number): Rate
       hits.set(key, recent)
       const allowed = recent.length <= limit
       return { allowed, remaining: Math.max(0, limit - recent.length), resetAt: now + windowMs }
+    },
+
+    reset(key: string) {
+      hits.delete(key)
     },
   }
 }

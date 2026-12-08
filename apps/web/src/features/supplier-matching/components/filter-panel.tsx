@@ -230,9 +230,13 @@ function ProductFilter({
   const trimmed = term.trim()
 
   // From two characters, matching the API's own minimum. Firing a request the
-  // server will reject is pure noise.
-  const products = useProducts(trimmed.length >= 2 ? { q: trimmed, limit: 8 } : { limit: 0 })
-  const options = trimmed.length >= 2 ? (products.data?.items ?? []) : []
+  // server will reject is pure noise - which is what `{ limit: 0 }` did here:
+  // it reads as "fetch nothing" but was sent like any other query, and the
+  // smallest page the API serves is one, so opening this screen always cost a
+  // rejected request and an error in the console.
+  const searchable = trimmed.length >= 2
+  const products = useProducts(searchable ? { q: trimmed, limit: 8 } : {}, { enabled: searchable })
+  const options = searchable ? (products.data?.items ?? []) : []
 
   const selected = value ? options.find((p) => p.id === value) : undefined
 

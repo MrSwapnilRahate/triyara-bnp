@@ -39,7 +39,15 @@ export async function loginAction(
     })
     return null
   } catch (error) {
-    if (error instanceof AuthError) return 'Invalid email or password.'
+    if (error instanceof AuthError) {
+      // Told apart from a wrong password, because the advice differs: there is
+      // nothing to correct and retrying only extends the wait. The code is set
+      // in auth/index.ts and reveals nothing about whether the address exists.
+      if ((error as { code?: string }).code === 'too_many_attempts') {
+        return 'Too many sign-in attempts. Wait a few minutes and try again.'
+      }
+      return 'Invalid email or password.'
+    }
     throw error // re-throw NEXT_REDIRECT and others
   }
 }

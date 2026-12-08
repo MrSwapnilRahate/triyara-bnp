@@ -198,26 +198,24 @@ jobs:
 
       # Builds and starts the app itself, via the config's webServer.
       #
-      # Named specs rather than the whole directory. The rest of e2e/ predates
-      # this job and has never run in CI - `pnpm test:e2e` could not load its
-      # config at all - so those specs are unproven here and would block this
-      # job on breakage that has nothing to do with these flows. Widening the
-      # net further is worth doing on its own, deliberately.
+      # The whole directory, not a list of filenames. This step named seven
+      # specs because the rest of e2e/ had never run anywhere - `pnpm test:e2e`
+      # could not load its config at all - so they were unproven, and the last
+      # of them to stay unreliable, the verification workflow, failed about two
+      # runs in five. That was the dropped refresh this change fixes, so the
+      # reason for the list has gone with it.
       #
-      # The portal specs each provision their own approved buyer through the
-      # real provisioning service and set the password through the UI, so they
-      # need the seeded organization and administrator that `db:seed` creates
-      # above. They write rows, which is why this job has a database of its own.
-      - name: Registration and portal end-to-end tests
-        run: >-
-          pnpm test:e2e
-          e2e/registration-buyer.spec.ts
-          e2e/registration-supplier.spec.ts
-          e2e/registration-mobile.spec.ts
-          e2e/portal-buyer-journey.spec.ts
-          e2e/portal-buyer-isolation.spec.ts
-          e2e/portal-buyer-mobile.spec.ts
-          e2e/portal-buyer-deeplink.spec.ts
+      # Widening it here rather than separately is deliberate: the list is only
+      # safe to remove once the defect that made those specs flaky is fixed, and
+      # both land together.
+      #
+      # The specs provision what they need for themselves - the portal ones an
+      # approved buyer through the real provisioning service, the staff ones an
+      # administrator of their own - but all of them want the seeded
+      # organization that `db:seed` creates above. They write rows, which is why
+      # this job has a database of its own.
+      - name: End-to-end tests
+        run: pnpm test:e2e
 
       - name: Upload the report when something failed
         if: failure()

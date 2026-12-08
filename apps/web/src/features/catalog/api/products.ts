@@ -20,13 +20,22 @@ export interface ProductListResult {
   meta: ApiMeta
 }
 
-export function useProducts(query: Partial<ListProductsQuery>) {
+/**
+ * `enabled: false` holds the request rather than sending a narrower one.
+ *
+ * A caller that has nothing to search for - a typeahead below its minimum
+ * length, say - has no query to express that with. `limit: 0` reads like
+ * "fetch nothing" and is not: it is sent, and the API rejects it, because the
+ * smallest page it will serve is one.
+ */
+export function useProducts(query: Partial<ListProductsQuery>, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: catalogKeys.productList(query),
     queryFn: async ({ signal }): Promise<ProductListResult> => {
       const result = await api.get<ProductListItem[]>(`${BASE}${queryString(query)}`, { signal })
       return { items: result.data ?? [], meta: result.meta }
     },
+    enabled: options?.enabled ?? true,
     staleTime: STALE_TIME.list,
     placeholderData: (previous) => previous,
   })
