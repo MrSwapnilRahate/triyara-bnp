@@ -129,6 +129,21 @@ describe('POST /api/public/supplier-registration', () => {
     expect(res.status).toBe(422)
   })
 
+  it('refuses an oversized body with 413, which the list caps alone do not', async () => {
+    // The caps below make the submission INVALID; they do not make it cheap.
+    // zod 3 walks every element and keeps an issue for each before `.max()`
+    // fires, so the byte ceiling is what bounds the work here.
+    const res = await submit(
+      req({
+        ...valid(),
+        products: { proposedProducts: Array.from({ length: 200_000 }, (_, i) => `p${i}`) },
+      }),
+    )
+    expect(res.status).toBe(413)
+    expect((await body(res)).errors?.[0]?.code).toBe('PAYLOAD_TOO_LARGE')
+    expect(supplierRegistrationService.submit).not.toHaveBeenCalled()
+  })
+
   it('caps the free-text lists rather than accepting an unbounded payload', async () => {
     const res = await submit(
       req({

@@ -128,6 +128,23 @@ describe('POST /api/public/buyer-registration', () => {
     expect(buyerRegistrationService.submit).not.toHaveBeenCalled()
   })
 
+  it('refuses an oversized body with 413, which the product cap alone does not', async () => {
+    // The cap above makes the submission INVALID; it does not make it cheap.
+    // zod 3 walks all 200_000 elements and keeps an issue for each before the
+    // `.max()` fires, so the byte ceiling is what bounds the work here.
+    const res = await submit(
+      req('/api/public/buyer-registration', {
+        ...valid(),
+        requirement: {
+          products: Array.from({ length: 200_000 }, (_, i) => ({ product: `p${i}` })),
+        },
+      }),
+    )
+    expect(res.status).toBe(413)
+    expect((await body(res)).errors?.[0]?.code).toBe('PAYLOAD_TOO_LARGE')
+    expect(buyerRegistrationService.submit).not.toHaveBeenCalled()
+  })
+
   it('refuses a document type the Document module cannot store', async () => {
     // CATALOG is a valid SUPPLIER document type but has no DocumentType
     // equivalent. Reusing the supplier schema here would let it through and

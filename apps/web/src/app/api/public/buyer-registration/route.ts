@@ -1,6 +1,6 @@
 import { buyerRegistrationSchema } from '@triyara/validation'
 
-import { ok, parseBody, route } from '@/lib/api'
+import { ok, parseBody, PUBLIC_MAX_BODY_BYTES, route } from '@/lib/api'
 import { buyerRegistrationService } from '@/lib/buyer-registration-service'
 import { enforcePublicSubmitLimit } from '@/lib/public-rate-limit'
 
@@ -15,7 +15,9 @@ import { enforcePublicSubmitLimit } from '@/lib/public-rate-limit'
 export function POST(req: Request) {
   return route(req, async (requestId) => {
     enforcePublicSubmitLimit(req)
-    const dto = await parseBody(req, buyerRegistrationSchema)
+    const dto = await parseBody(req, buyerRegistrationSchema, {
+      maxBytes: PUBLIC_MAX_BODY_BYTES,
+    })
     const account = await buyerRegistrationService.submit({ requestId }, dto)
     return ok({ submitted: true, companyName: account.legalName }, { requestId, status: 201 })
   })
