@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { patchSchema } from './patch'
+
 // Quotation Engine contracts (TRY-BNP-QUOTE-01).
 
 export const QUOTATION_TYPES = ['BUDGETARY', 'FIRM', 'PROFORMA'] as const
@@ -119,8 +121,13 @@ export const paymentTermSchema = z.object({
 })
 export type PaymentTermDto = z.infer<typeof paymentTermSchema>
 
-/** Every field optional, for a PATCH. `code` included: it is correctable. */
-export const updatePaymentTermSchema = paymentTermSchema.partial()
+/**
+ * Every field optional, for a PATCH. `code` included: it is correctable.
+ *
+ * `patchSchema` rather than `.partial()`, so an omitted `isActive` or
+ * `sortOrder` stays omitted instead of arriving at the service as its default.
+ */
+export const updatePaymentTermSchema = patchSchema(paymentTermSchema)
 export type UpdatePaymentTermDto = z.infer<typeof updatePaymentTermSchema>
 
 export const exchangeRateSchema = z

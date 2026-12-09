@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { MAX_FILE_SIZE, mimeTypeSchema } from './document'
+import { patchSchema } from './patch'
 
 // Supplier Management contracts (TRY-BNP-SUPPLIER-02).
 // Named supplier-management to avoid clashing with the frozen supplier.ts,
@@ -228,10 +229,14 @@ export type SupplierContactInput = z.input<typeof supplierContactSchema>
 
 /**
  * Editing one contact. Every field optional so a caller may correct a phone
- * number without restating the person - and `.partial()` over the create
- * schema rather than a restatement, so the two cannot drift.
+ * number without restating the person - and derived from the create schema
+ * rather than a restatement, so the two cannot drift.
+ *
+ * `patchSchema` rather than `.partial()`: "make this contact primary" must not
+ * also rewrite their `role` to `OTHER`, which is what a surviving default does
+ * to a field the caller never mentioned.
  */
-export const updateSupplierContactSchema = supplierContactSchema.partial()
+export const updateSupplierContactSchema = patchSchema(supplierContactSchema)
 export type UpdateSupplierContactDto = z.infer<typeof updateSupplierContactSchema>
 
 export const supplierAddressSchema = z.object({
@@ -282,10 +287,14 @@ export type SupplierCertificationInput = z.input<typeof supplierCertificationSch
 
 /**
  * Editing one certification. Every field optional so a caller may correct an
- * expiry date without restating the certificate - and `.partial()` over the
- * create schema rather than a restatement, so the two cannot drift.
+ * expiry date without restating the certificate - and derived from the create
+ * schema rather than a restatement, so the two cannot drift.
+ *
+ * No field here carries a default today, so `patchSchema` and `.partial()`
+ * behave identically; it is used anyway so that adding one later cannot
+ * reintroduce a default into a PATCH.
  */
-export const updateSupplierCertificationSchema = supplierCertificationSchema.partial()
+export const updateSupplierCertificationSchema = patchSchema(supplierCertificationSchema)
 export type UpdateSupplierCertificationDto = z.infer<typeof updateSupplierCertificationSchema>
 
 // ---- Notes (the CRM timeline) ----
@@ -487,5 +496,5 @@ export type SupplierDocumentInput = z.input<typeof supplierDocumentSchema>
  * Editing. `storageKey` optional: present when a newer file replaces the old
  * one, absent when only the metadata is being corrected.
  */
-export const updateSupplierDocumentSchema = supplierDocumentSchema.partial()
+export const updateSupplierDocumentSchema = patchSchema(supplierDocumentSchema)
 export type UpdateSupplierDocumentDto = z.infer<typeof updateSupplierDocumentSchema>

@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { patchSchema } from './patch'
+
 // Product Catalog contracts (TRY-BNP-CATALOG-S1).
 
 export const PRODUCT_STATUSES = [
@@ -34,7 +36,12 @@ export const createCategorySchema = z.object({
 })
 export type CreateCategoryDto = z.infer<typeof createCategorySchema>
 
-export const updateCategorySchema = createCategorySchema.partial().extend({
+/**
+ * `patchSchema` rather than `.partial()`, so editing a category's name does not
+ * also reset its `sortOrder` to 0 and its `isActive` to true - which would
+ * quietly re-enable a category someone had deliberately disabled.
+ */
+export const updateCategorySchema = patchSchema(createCategorySchema).extend({
   /** Explicit null detaches the category to the root. */
   parentId: z.string().min(1).nullable().optional(),
 })
