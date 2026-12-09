@@ -1,5 +1,5 @@
 import { createInMemoryRateLimiter } from '@triyara/auth'
-import { AppError, PreconditionRequiredError } from '@triyara/lib'
+import { AppError, PayloadTooLargeError, PreconditionRequiredError } from '@triyara/lib'
 import { NextResponse } from 'next/server'
 import { type z, ZodError, type ZodTypeAny } from 'zod'
 
@@ -109,11 +109,52 @@ export async function route(
   }
 }
 
+/**
+ * Ceilings on a JSON request body, in bytes.
+ *
+ * These exist because a schema's own `.max()` does not bound the work a parse
+ * costs. zod 3 validates every element of an array before the length
+ * refinement fires and collects one issue object per failure, so a single
+ * oversized array costs memory in proportion to what the CALLER sent, not to
+ * what the schema permits (GHSA-mrhx-c7xc-m3w5). A byte ceiling is the bound
+ * that actually holds, and it holds whatever the validator does next.
+ *
+ * `DEFAULT` is deliberately generous: the largest legitimate body in the app is
+ * a 200-line RFQ or quotation whose notes fields are full, a few hundred KB.
+ * `PUBLIC` is tighter because the unauthenticated forms are much smaller - the
+ * widest of them (buyer registration: 50 products, 30 documents, 200 ISO-2
+ * codes, 5 KB of notes) cannot reach 110 KB, so 256 KB leaves better than
+ * double headroom.
+ */
+export const DEFAULT_MAX_BODY_BYTES = 1024 * 1024
+export const PUBLIC_MAX_BODY_BYTES = 256 * 1024
+
 export async function parseBody<S extends ZodTypeAny>(
   req: Request,
   schema: S,
+  opts: { maxBytes?: number } = {},
 ): Promise<z.output<S>> {
-  const body: unknown = await req.json().catch(() => ({}))
+  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BODY_BYTES
+
+  // A declared length over the ceiling is refused without reading the body at
+  // all. Content-Length is a hint, not a guarantee - a chunked request carries
+  // none - so it is a cheap first gate, never the only one.
+  const declared = Number(req.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > maxBytes) throw new PayloadTooLargeError()
+
+  const raw = await req.text().catch(() => '')
+  // Measured in bytes, not characters: a multi-byte body is larger on the wire
+  // than its length in UTF-16 code units suggests.
+  if (new TextEncoder().encode(raw).byteLength > maxBytes) throw new PayloadTooLargeError()
+
+  // Malformed JSON stays a validation failure rather than a 400 from here, so
+  // the caller gets the same 422 and field list they always did.
+  let body: unknown
+  try {
+    body = JSON.parse(raw)
+  } catch {
+    body = {}
+  }
   return schema.parse(body) as z.output<S>
 }
 

@@ -53,3 +53,9 @@ export class PreconditionRequiredError extends AppError {
     super(message, 'PRECONDITION_REQUIRED', 428)
   }
 }
+
+export class PayloadTooLargeError extends AppError {
+  constructor(message = 'Request body too large') {
+    super(message, 'PAYLOAD_TOO_LARGE', 413)
+  }
+}
