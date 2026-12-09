@@ -27,7 +27,11 @@ vi.mock('@/auth/context', () => ({
 }))
 
 const { GET: listCategories, POST: createCategory } = await import('./categories/route')
-const { PATCH: patchCategory, DELETE: deleteCategory } = await import('./categories/[id]/route')
+const {
+  GET: getCategory,
+  PATCH: patchCategory,
+  DELETE: deleteCategory,
+} = await import('./categories/[id]/route')
 const { GET: listProducts, POST: createProduct } = await import('./products/route')
 const {
   GET: getProduct,
@@ -608,5 +612,185 @@ describe.skipIf(!process.env.DATABASE_URL)('catalog API (integration, real Postg
     const rows = (await body(res)).data as unknown as Array<{ path: string }>
     const paths = rows.map((r) => r.path)
     expect([...paths].sort()).toEqual(paths)
+  })
+  /**
+   * The round trips the category write UI performs (PR C).
+   *
+   * The form reads one category for its ETag version, PATCHes with If-Match,
+   * and detaches to the root by sending an explicit null parent. Each of those
+   * is a contract the screen depends on and none was covered before, because
+   * until now nothing in the UI could write a category at all.
+   */
+  describe('category write round trips', () => {
+    it('serves one category with an ETag the edit form can write back with', async () => {
+      authState.roles = ['ADMIN']
+      const name = `Edit Target ${uniq()}`
+      const created = await createCategory(
+        req('/api/catalog/categories', { method: 'POST', body: JSON.stringify({ name }) }),
+      )
+      expect(created.status).toBe(201)
+      const { id } = (await body(created)).data as unknown as { id: string }
+
+      const res = await getCategory(req(`/api/catalog/categories/${id}`), params(id))
+      expect(res.status).toBe(200)
+      // The form prefers the ETag over the row's own version, so it has to be
+      // here: without it every first save would 428.
+      expect(res.headers.get('etag')).toMatch(/^W\/"v\d+"$/)
+      const fetched = (await body(res)).data as unknown as { name: string; version: number }
+      expect(fetched.name).toBe(name)
+      expect(fetched.version).toBe(1)
+    })
+
+    it('completes a create then update round trip as an EXPORTER', async () => {
+      authState.roles = ['EXPORTER']
+      const created = await createCategory(
+        req('/api/catalog/categories', {
+          method: 'POST',
+          body: JSON.stringify({ name: `Exporter Cat ${uniq()}`, sortOrder: 5 }),
+        }),
+      )
+      expect(created.status).toBe(201)
+      const made = (await body(created)).data as unknown as {
+        id: string
+        version: number
+        slug: string
+        sortOrder: number
+      }
+      expect(made.sortOrder).toBe(5)
+
+      const renamed = `Exporter Renamed ${uniq()}`
+      const patched = await patchCategory(
+        req(`/api/catalog/categories/${made.id}`, {
+          method: 'PATCH',
+          headers: { 'If-Match': `W/"v${made.version}"` },
+          body: JSON.stringify({ name: renamed, description: 'Set by an exporter.' }),
+        }),
+        params(made.id),
+      )
+      expect(patched.status).toBe(200)
+      const after = (await body(patched)).data as unknown as {
+        name: string
+        description: string
+        sortOrder: number
+        version: number
+      }
+      expect(after.name).toBe(renamed)
+      expect(after.description).toBe('Set by an exporter.')
+      // patchSchema, not .partial(): renaming must not reset the fields the
+      // request left out.
+      expect(after.sortOrder).toBe(5)
+      expect(after.version).toBe(2)
+    })
+
+    it('detaches a child to the root when the form clears the parent', async () => {
+      authState.roles = ['ADMIN']
+      const parent = await createCategory(
+        req('/api/catalog/categories', {
+          method: 'POST',
+          body: JSON.stringify({ name: `Detach Parent ${uniq()}` }),
+        }),
+      )
+      const parentRow = (await body(parent)).data as unknown as { id: string }
+
+      const child = await createCategory(
+        req('/api/catalog/categories', {
+          method: 'POST',
+          body: JSON.stringify({ name: `Detach Child ${uniq()}`, parentId: parentRow.id }),
+        }),
+      )
+      const childRow = (await body(child)).data as unknown as {
+        id: string
+        version: number
+        depth: number
+        slug: string
+      }
+      expect(childRow.depth).toBe(1)
+
+      // `parentId: null` is what the form sends for "top level". `undefined`
+      // would mean "leave the parent alone", which is the bug this pins.
+      const moved = await patchCategory(
+        req(`/api/catalog/categories/${childRow.id}`, {
+          method: 'PATCH',
+          headers: { 'If-Match': `W/"v${childRow.version}"` },
+          body: JSON.stringify({ parentId: null }),
+        }),
+        params(childRow.id),
+      )
+      expect(moved.status).toBe(200)
+      const root = (await body(moved)).data as unknown as {
+        parentId: string | null
+        depth: number
+        path: string
+      }
+      expect(root.parentId).toBeNull()
+      expect(root.depth).toBe(0)
+      expect(root.path).toBe(`/${childRow.slug}`)
+    })
+
+    /**
+     * The two shapes the form's parent list leaves out.
+     *
+     * The filter there is an affordance - it stops the screen offering a
+     * guaranteed failure. These assert the server refuses them regardless, so
+     * the affordance is never load-bearing.
+     */
+    it('still refuses a self-parent and a move beneath a descendant', async () => {
+      authState.roles = ['ADMIN']
+      const top = await createCategory(
+        req('/api/catalog/categories', {
+          method: 'POST',
+          body: JSON.stringify({ name: `Cycle Top ${uniq()}` }),
+        }),
+      )
+      const topRow = (await body(top)).data as unknown as { id: string; version: number }
+
+      const deep = await createCategory(
+        req('/api/catalog/categories', {
+          method: 'POST',
+          body: JSON.stringify({ name: `Cycle Deep ${uniq()}`, parentId: topRow.id }),
+        }),
+      )
+      const deepRow = (await body(deep)).data as unknown as { id: string }
+
+      const ontoSelf = await patchCategory(
+        req(`/api/catalog/categories/${topRow.id}`, {
+          method: 'PATCH',
+          headers: { 'If-Match': `W/"v${topRow.version}"` },
+          body: JSON.stringify({ parentId: topRow.id }),
+        }),
+        params(topRow.id),
+      )
+      expect(ontoSelf.status).toBe(422)
+
+      const ontoDescendant = await patchCategory(
+        req(`/api/catalog/categories/${topRow.id}`, {
+          method: 'PATCH',
+          headers: { 'If-Match': `W/"v${topRow.version}"` },
+          body: JSON.stringify({ parentId: deepRow.id }),
+        }),
+        params(topRow.id),
+      )
+      expect(ontoDescendant.status).toBe(422)
+    })
+
+    it('rejects a duplicate slug with 409 rather than a second row', async () => {
+      authState.roles = ['EXPORTER']
+      const slug = `dup-${uniq()}`
+      const first = await createCategory(
+        req('/api/catalog/categories', {
+          method: 'POST',
+          body: JSON.stringify({ name: `Dup One ${uniq()}`, slug }),
+        }),
+      )
+      expect(first.status).toBe(201)
+
+      const second = await createCategory(
+        req('/api/catalog/categories', {
+          method: 'POST',
+          body: JSON.stringify({ name: `Dup Two ${uniq()}`, slug }),
+        }),
+      )
+      expect(second.status).toBe(409)
+    })
   })
 })

@@ -11,7 +11,7 @@ import {
   PageHeader,
   Skeleton,
 } from '@triyara/ui'
-import { ChevronRight, FolderTree, Plus } from 'lucide-react'
+import { ChevronRight, FolderTree, Pencil, Plus } from 'lucide-react'
 import Link from 'next/link'
 import { useMemo, useState } from 'react'
 
@@ -19,7 +19,7 @@ import { InlineQueryError } from '@/components/data/query-boundary'
 import { RestoreAction } from '@/components/data/restore-action'
 import { Can } from '@/lib/ability-context'
 
-import { useCategories, useRestoreCategory } from '../api/reference'
+import { useCategories, useRestoreCategory } from '../api/categories'
 import { buildCategoryTree, type CategoryNode } from '../types'
 
 /**
@@ -164,10 +164,27 @@ function CategoryBranch({
 
         {node.deletedAt ? (
           <CategoryRestore node={node} />
-        ) : node.isActive ? null : (
-          <Badge size="sm" tone="neutral">
-            Inactive
-          </Badge>
+        ) : (
+          <>
+            {node.isActive ? null : (
+              <Badge size="sm" tone="neutral">
+                Inactive
+              </Badge>
+            )}
+            {/*
+             * `update`, which ADMIN and EXPORTER both hold since F3 - not the
+             * `manage` that guards restore above. A deleted row has no edit
+             * control: the only thing to do with one is restore it, and the
+             * API refuses to mutate a soft-deleted category anyway.
+             */}
+            <Can action="update" subject="Category">
+              <IconButton asChild size="sm" label={`Edit ${node.name}`} className="size-6">
+                <Link href={`/catalog/categories/${node.id}/edit`}>
+                  <Pencil />
+                </Link>
+              </IconButton>
+            </Can>
+          </>
         )}
         <span className="font-mono text-2xs text-content-subtle">{node.path}</span>
       </div>
