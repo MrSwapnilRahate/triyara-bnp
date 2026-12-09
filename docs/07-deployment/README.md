@@ -101,9 +101,28 @@ to do.
 | `STORAGE_SECRET_ACCESS_KEY`    |                                                       |
 | `STORAGE_REGION`               | real region for S3; `auto` for R2                     |
 | `STORAGE_ENDPOINT`             | R2 only, and required there                           |
+| `CRON_SECRET`                  | `openssl rand -base64 32` — see below                 |
 
 These are read by the running application. Nothing in CI reads them, so nothing
 in CI can corrupt them.
+
+**Every one of them must also be declared in `turbo.json`.** Turborepo 2.x runs
+tasks in strict environment mode, which hands a task only the variables named in
+`globalEnv` or `globalPassThroughEnv` and filters out the rest. A variable set
+here but missing there reaches the build as `undefined` — and Vercel's build log
+warns about exactly that. `pnpm check:env` fails the pipeline when the two drift
+apart; `scripts/check-turbo-env.mjs` explains which key to use.
+
+`CRON_SECRET` is the one with a silent failure mode worth stating outright.
+Vercel attaches `Authorization: Bearer $CRON_SECRET` to a cron invocation **only
+when the variable exists on the project**, and `/api/cron/expiry` refuses a
+request that carries no valid secret. So an unset value does not break the
+deploy and does not log an error — the nightly sweep answers `401` every night,
+and documents, verifications and quotations never lapse. Nothing in the product
+shows that it has stopped working. Confirm the variable is present and scoped to
+Production (`vercel env ls production` lists names, not values), then check for
+`cron.expiry.completed` in the logs after the first run — at **20:30 UTC**, which
+is 02:00 IST the following day.
 
 ### Migrations
 

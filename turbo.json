@@ -33,6 +33,7 @@
     "SENTRY_ORG",
     "SENTRY_PROJECT"
   ],
+  "globalPassThroughEnv": ["CRON_SECRET", "PUBLIC_INTAKE_ALLOWED_ORIGINS"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
