@@ -118,4 +118,45 @@ describe('CategoryTree', () => {
       }
     })
   })
+
+  /**
+   * The per-row edit control asks for `update`, which is the ability the API
+   * checks on PATCH - not the `manage` that guards restore in the same row.
+   * Keeping those two apart in the UI is the whole point of the F3 split, so
+   * each is asserted against its own role set.
+   */
+  describe('the edit control', () => {
+    for (const role of ['ADMIN', 'EXPORTER'] as const) {
+      it(`offers it to ${role}, linking to that category's edit route`, async () => {
+        server.use(...handlers())
+        renderWithProviders(<CategoryTree />, { roles: [role] })
+
+        await screen.findByRole('tree')
+        const edit = screen.getByRole('link', { name: 'Edit Spices' })
+        expect(edit).toHaveAttribute('href', '/catalog/categories/c1/edit')
+      })
+    }
+
+    for (const role of ['VERIFIER', 'READ_ONLY'] as const) {
+      it(`hides it from ${role}`, async () => {
+        server.use(...handlers())
+        renderWithProviders(<CategoryTree />, { roles: [role] })
+
+        await screen.findByRole('tree')
+        expect(screen.queryByRole('link', { name: 'Edit Spices' })).toBeNull()
+      })
+    }
+
+    // A soft-deleted category cannot be PATCHed - the repository's WHERE
+    // includes `deletedAt: null` - so offering an edit link would be offering a
+    // 404. Restore is the only thing to do with that row, and it is ADMIN's.
+    it('leaves a deleted row with restore and no edit link, even for an ADMIN', async () => {
+      server.use(...handlers([{ ...SPICES, deletedAt: '2026-01-01T00:00:00.000Z' }]))
+      renderWithProviders(<CategoryTree />, { roles: ['ADMIN'] })
+
+      await screen.findByRole('tree')
+      expect(screen.queryByRole('link', { name: 'Edit Spices' })).toBeNull()
+      expect(screen.getByRole('button', { name: /restore/i })).toBeInTheDocument()
+    })
+  })
 })
