@@ -39,12 +39,13 @@ What this forbids, concretely:
 The repository already enforces this, and these are the places that do it — change any of them
 only deliberately:
 
-| Enforcement point                           | What it does                                                                                                                                                                            |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RoleName.EXTERNAL_PARTY` (`schema.prisma`) | One role for both parties, holding **no** CASL abilities. `buildAbilityFor` has no branch for it, so an external login reaches nothing.                                                 |
-| `buyer-portal.service.ts`                   | Buyer-facing reads are **ownership**, not capability. `awardedSupplierId` and the supplier list are omitted as "the other side of the intermediary".                                    |
-| `portal-context.service.ts`                 | `PortalPartyType` is the single member `'BUYER'`. An account carrying a supplier profile is **refused**, and a buyer-and-supplier account is refused as ambiguous rather than resolved. |
-| Separate read path, not a shared service    | The portal does not reuse `rfqService.list`; granting `EXTERNAL_PARTY` an ability would hand one buyer every other buyer's RFQs, since those rules carry no record-level conditions.    |
+| Enforcement point                           | What it does                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RoleName.EXTERNAL_PARTY` (`schema.prisma`) | One role for both parties, holding **no** CASL abilities — `buildAbilityFor` has no branch for it, so every `can()` answers false and **the staff app `(app)/` is unreachable**. It is not a role that reaches nothing: `(portal)/` serves it, gated by account ownership rather than by ability (see below).           |
+| `buyer-portal.service.ts`                   | Buyer-facing reads are **ownership**, not capability. `awardedSupplierId` and the supplier list are omitted as "the other side of the intermediary".                                                                                                                                                                    |
+| `portal-context.service.ts`                 | `PortalPartyType` is the single member `'BUYER'`. An account carrying a supplier profile is **refused**, and a buyer-and-supplier account is refused as ambiguous rather than resolved.                                                                                                                                 |
+| Separate read path, not a shared service    | The portal does not reuse `rfqService.list`; granting `EXTERNAL_PARTY` an ability would hand one buyer every other buyer's RFQs, since those rules carry no record-level conditions.                                                                                                                                    |
+| `(portal)/layout.tsx`                       | **How external access is actually gated: a route boundary, not an ability.** `requireExternalAccountContext` proves the login has an account, and runs in the layout as well as the middleware. No staff chrome and no `AbilityProvider` is mounted — deliberately no shared shell that could leak the operations menu. |
 
 **What the rule does not say.** It governs what each _external party_ can reach. TRIYARA's own
 staff see both sides — that is the job, and this admin portal is the surface for it. An
@@ -458,9 +459,11 @@ pagination metadata is one cheap round trip; fetching 100 rows to call `.length`
 dashboard is a different page for a VERIFIER than for an EXPORTER, not the same page
 with holes.
 
-**Deferred:** trend charts, revenue roll-ups, conversion funnels. These need aggregate
-endpoints that do not exist. Building them client-side over cursor-paginated lists would be a
-performance trap and would silently truncate at the page boundary.
+**Was deferred, now unblocked:** trend charts, revenue roll-ups and conversion funnels needed
+aggregate endpoints that did not exist. `v1/dashboard/summary` and `v1/dashboard/trends` now
+do, so these should be built on them. The original reasoning still rules out the alternative:
+computing them client-side over cursor-paginated lists would be a performance trap and would
+silently truncate at the page boundary.
 
 ---
 
@@ -562,11 +565,17 @@ with lead time, MOQ and incoterm inline, because price alone does not decide sou
 is stamped by the server at submission; the UI renders the flag, never recomputes it from the
 deadline.
 
-**Gap that blocks a workflow:** there is **no supplier-invitation endpoint**. `invite` and
-`setParticipation` exist on the service but are unexposed, and `publish` refuses an RFQ with no
-invited suppliers. A user therefore cannot take an RFQ from draft to issued through the portal
-alone. The Suppliers tab is read-only and the Publish button carries an explanatory disabled
-state until the endpoint lands. §30 sequences the endpoint before the RFQ screens.
+**This gap is closed.** It read, when written: there is no supplier-invitation endpoint,
+`invite` and `setParticipation` are unexposed, `publish` refuses an RFQ with no invited
+suppliers, so the Suppliers tab is read-only and Publish carries a disabled state.
+
+`POST /api/rfqs/:id/suppliers` and `/api/rfqs/:id/suppliers/:participationId` now exist. The
+Suppliers tab is a working editor and **Publish should not be disabled** — draft → issued
+completes through the portal alone.
+
+Invitation is the step where the managed-B2B rule bites hardest: TRIYARA staff choose which
+suppliers see a requirement, and the invited set is TRIYARA's own information. It is never
+disclosed to the buyer, and an invited supplier is never shown who else was invited.
 
 ---
 
@@ -605,11 +614,15 @@ administrator approval — it is above the value threshold or below the margin f
 **Cost and margin** follow §6: locked affordance for non-ADMIN, on both the header roll-up and
 every line.
 
-**Gaps that constrain the screens:** `revise()`, `replaceItems()` and `setConditions()` are
-unexposed. A SENT quotation therefore cannot be corrected through the portal at all — `PATCH`
-correctly returns 409 and there is no revise endpoint to offer instead. Lines and pricing
-conditions can only be set at creation. §30 sequences these endpoints **before** the quotation
-screens, because without them the module is read-mostly.
+**These gaps are closed.** They read, when written: `revise()`, `replaceItems()` and
+`setConditions()` are unexposed, so a SENT quotation cannot be corrected at all — `PATCH`
+returns 409 with no revise endpoint to offer instead — and lines and conditions can only be set
+at creation.
+
+`quotations/:id/revise`, `/items` and `/conditions` now exist, with screens at
+`quotations/:id/revise`, `/items` and `/conditions`. The 409 on `PATCH` of a SENT quotation is
+still correct, and is now an **actionable** outcome: the error surface should offer Revise
+rather than report a dead end. The module is no longer read-mostly.
 
 ---
 
@@ -673,10 +686,14 @@ conclusion from the numbers.
 **Before/after rendering** is a field-level diff — changed fields only, old and new side by
 side. Dumping raw JSON blobs makes the tool unusable for the people who need it.
 
-**Blocker to confirm:** no audit-log read endpoint is listed among the merged APIs. This
-screen needs `GET /api/v1/audit` with filters on actor, entity, action, request id and date
-range. §30 sequences it; without it the screen cannot be built and per-entity history stays
-unavailable.
+**This blocker is gone.** `GET /api/v1/audit` exists, with the filters this screen asked for —
+actor, entity, action, request id and date range — and the screen is built at `admin/audit`.
+Per-entity history is available.
+
+One access point to carry into the UI: both trails sit behind the `AuditLog` subject at
+`manage`, so they are **ADMIN-only**, deliberately — every internal role holds `read all`, and
+the trail carries before/after payloads for every entity in the tenant (§6). The audit entry
+point belongs in the ADMIN-gated segment and nowhere else.
 
 ---
 
@@ -827,9 +844,19 @@ cannot be marked sortable.
 
 **Row actions are ability-filtered** and, per §6, destructive actions appear for ADMIN only.
 
-**Deliberately absent: bulk actions.** No bulk endpoints exist. A client-side loop is not a
-bulk operation — it has no transaction and fails halfway. When bulk endpoints land, the table
-already has selection infrastructure to switch on.
+**Bulk actions: one module has them, the rest do not.** The rule stands for every module
+without a bulk route — a client-side loop is not a bulk operation, since it has no transaction
+and fails halfway — but it is no longer true that no bulk endpoint exists.
+
+`POST /api/v1/accounts/bulk` takes up to **500** ids with `assign_owner` or `set_status`, and
+is authorized by `update Account` (ADMIN, EXPORTER). So the accounts table (§2) **should** offer
+bulk selection for those two actions.
+
+It needs a result UI rather than a toast, because it is explicitly **partial-success**: it
+returns `202` with `{ summary: { ok, failed }, results }`, a per-id outcome, having continued
+past individual failures. "12 of 500 could not be updated" has to be reviewable and the 12
+identifiable — a success toast over a 202 would hide real failures. Everywhere else, keep
+selection switched off until a bulk route exists for that module.
 
 ---
 
@@ -973,7 +1000,7 @@ apps/web/src/
       schemas/      re-exports and view-layer refinements of @triyara/validation
       types.ts      response shapes derived from the OpenAPI documents
   components/
-    ui/             design-system primitives (§26) — eventually promoted to @triyara/ui
+    ui/             NOT USED — primitives live in @triyara/ui (see §26)
     data-table/     DataTable shell and column helpers
     forms/          field wrappers, line-item grid, upload control
     layout/         AppShell, Sidebar, TopBar, PageHeader, tabs
@@ -995,10 +1022,12 @@ every hit is in one directory per module. That is what makes the API surface aud
 
 **Four tiers:**
 
-1. **Primitives** (`components/ui/`) — Button, Input, Select, Dialog, Badge, Table, Tabs,
+1. **Primitives** (**`@triyara/ui`**) — Button, Input, Select, Dialog, Badge, Table, Tabs,
    Tooltip, Popover. No business knowledge. Built on Radix for behaviour and accessibility.
-2. **Composites** (`components/`) — DataTable, FormField, FileUpload, EmptyState,
+2. **Composites** (also **`@triyara/ui`**) — DataTable, FormField, FileUpload, EmptyState,
    ConfirmDialog, StatusBadge, PageHeader. Reusable across modules, still domain-agnostic.
+   Both tiers shipped to the shared package rather than to `apps/web` — see §26's superseded
+   promotion path. The tiers still describe the right layering; only the location changed.
 3. **Feature components** (`features/<module>/components/`) — RfqStatusActions,
    QuotationPricingBreakdown, SupplierPicker, BidComparisonMatrix. Know their domain; know
    nothing about routing.
@@ -1046,9 +1075,14 @@ palette is the starting point but is a _marketing_ palette; an ERP needs a full 
 - Data-density scale for tables
 - Focus ring, defined once, never removed
 
-**Promotion path.** Primitives are built in `apps/web/src/components/ui/`, and promoted to
-`@triyara/ui` once stable. Building them in the shared package first would mean churning a
-published package during the period when the API is least settled.
+**Promotion path — superseded; do not follow it.** This proposed building primitives in
+`apps/web/src/components/ui/` and promoting them to `@triyara/ui` once stable, to avoid
+churning a shared package while the API was unsettled.
+
+The implementation went the other way: primitives live in **`@triyara/ui`** from the start.
+`apps/web/src/components/ui/` is not where they go. **A new primitive belongs in
+`@triyara/ui`** — adding one under `apps/web` now fragments the system the staged path was
+meant to protect, since the shared package is already the established home.
 
 **Dark mode:** the existing app is dark-only. The portal supports light and dark from the
 token layer — long working sessions in a bright office are a real requirement — with dark as
