@@ -25,7 +25,7 @@ export const CONTACT: {
   whatsappDisplay: string | null
   location: string | null
 } = {
-  email: 'contact@triyaraexports.com',
+  email: 'info@triyaraexports.com',
   whatsapp: null,
   whatsappDisplay: null,
   location: null,
