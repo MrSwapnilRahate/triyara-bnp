@@ -163,4 +163,75 @@ describe('ProductForm', () => {
     renderWithProviders(<ProductForm product={PRODUCT} version={3} />)
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
   })
+
+  /**
+   * The list already hides the links that lead here. These cover the gap that
+   * left: both routes rendering this form are reachable by URL, so the form
+   * itself has to refuse rather than let someone fill it in and be 403'd on
+   * Save. ADMIN is the only role with catalogue writes - EXPORTER holds
+   * `read all` plus create/update on a list that names neither Product nor
+   * Category, and READ_ONLY holds `read all` alone.
+   */
+  describe('authorization', () => {
+    it('renders the create form for an ADMIN', async () => {
+      server.use(categoryHandler())
+      renderWithProviders(<ProductForm />, { roles: ['ADMIN'] })
+
+      expect(screen.getByRole('button', { name: 'Create product' })).toBeInTheDocument()
+      expect(document.getElementById('product-form')).not.toBeNull()
+    })
+
+    it('refuses the create form to an EXPORTER, with no form to fill in', async () => {
+      server.use(categoryHandler())
+      renderWithProviders(<ProductForm />, { roles: ['EXPORTER'] })
+
+      expect(screen.getByText('Only administrators can change the catalog')).toBeInTheDocument()
+      // The point of the gate: no form and no submit control, so the 403 on
+      // Save is never reached in the first place.
+      expect(document.getElementById('product-form')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Create product' })).toBeNull()
+    })
+
+    it('refuses the create form to a READ_ONLY user', async () => {
+      server.use(categoryHandler())
+      renderWithProviders(<ProductForm />, { roles: ['READ_ONLY'] })
+
+      expect(screen.getByText('Only administrators can change the catalog')).toBeInTheDocument()
+      expect(document.getElementById('product-form')).toBeNull()
+    })
+
+    it('renders the edit form for an ADMIN', async () => {
+      server.use(categoryHandler())
+      renderWithProviders(<ProductForm product={PRODUCT} version={3} />, { roles: ['ADMIN'] })
+
+      expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument()
+      expect(document.getElementById('product-form')).not.toBeNull()
+    })
+
+    it('refuses the edit form to an EXPORTER - edit checks update, not create', async () => {
+      server.use(categoryHandler())
+      renderWithProviders(<ProductForm product={PRODUCT} version={3} />, { roles: ['EXPORTER'] })
+
+      expect(screen.getByText('Only administrators can change the catalog')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
+    })
+
+    it('refuses the edit form to a READ_ONLY user', async () => {
+      server.use(categoryHandler())
+      renderWithProviders(<ProductForm product={PRODUCT} version={3} />, { roles: ['READ_ONLY'] })
+
+      expect(screen.getByText('Only administrators can change the catalog')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
+    })
+
+    it('leaves a refused user a way back rather than a dead end', async () => {
+      server.use(categoryHandler())
+      renderWithProviders(<ProductForm />, { roles: ['EXPORTER'] })
+
+      expect(screen.getByRole('link', { name: 'Back to products' })).toHaveAttribute(
+        'href',
+        '/catalog/products',
+      )
+    })
+  })
 })
