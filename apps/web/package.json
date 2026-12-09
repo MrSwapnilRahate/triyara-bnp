@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.1",
-    "@sentry/nextjs": "^10.71.0",
+    "@sentry/nextjs": "^10.75.2",
     "@tanstack/react-query": "^5.102.8",
     "@triyara/auth": "workspace:*",
     "@triyara/core": "workspace:*",
@@ -26,7 +26,7 @@
     "@triyara/ui": "workspace:*",
     "@triyara/validation": "workspace:*",
     "lucide-react": "^1.37.0",
-    "next": "^15.5.24",
+    "next": "^15.5.29",
     "next-auth": "5.0.0-beta.32",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
