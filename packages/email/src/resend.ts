@@ -11,7 +11,7 @@ import type { EmailMessage, EmailTransport, SendResult } from './types'
 
 export interface ResendTransportConfig {
   apiKey: string
-  /** Verified sender, e.g. `TRIYARA <noreply@triyaraexports.com>`. */
+  /** Verified sender, e.g. `TRIYARA <info@triyaraexports.com>`. */
   from: string
   retry?: RetryPolicy
 }

@@ -18,7 +18,7 @@ inappropriate in a professional setting.
 
 ## Enforcement
 
-Instances of unacceptable behaviour may be reported to `conduct@triyaraexports.com`. All
+Instances of unacceptable behaviour may be reported to `info@triyaraexports.com`. All
 complaints will be reviewed and investigated promptly and fairly. Maintainers are
 responsible for clarifying standards and may take appropriate corrective action.
 

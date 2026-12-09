@@ -7,7 +7,7 @@ The `main` branch and the latest tagged release receive security fixes.
 ## Reporting a vulnerability (responsible disclosure)
 
 **Do not open a public issue for security problems.** Report privately to
-`security@triyaraexports.com` (or a GitHub private security advisory). Include steps to
+`info@triyaraexports.com` (or a GitHub private security advisory). Include steps to
 reproduce and impact. We aim to acknowledge within 3 business days and to patch
 high-severity issues promptly. Please give us reasonable time to remediate before any
 public disclosure.
