@@ -9,6 +9,7 @@ import {
   CardHeader,
   CardTitle,
   Combobox,
+  EmptyState,
   Input,
   Label,
   PageHeader,
@@ -22,11 +23,13 @@ import {
   useToast,
 } from '@triyara/ui'
 import { type CreateProductDto, createProductSchema, PRODUCT_STATUSES } from '@triyara/validation'
+import { ShieldAlert } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import type { z } from 'zod'
 
+import { useAbility } from '@/lib/ability-context'
 import { ApiError } from '@/lib/api-client'
 import { describeApiError } from '@/lib/api-error'
 
@@ -65,6 +68,7 @@ export function ProductForm({ product, version }: ProductFormProps) {
   const router = useRouter()
   const toast = useToast()
   const categories = useCategories()
+  const ability = useAbility()
   const isEdit = Boolean(product)
 
   const create = useCreateProduct()
@@ -97,6 +101,38 @@ export function ProductForm({ product, version }: ProductFormProps) {
     watch,
     formState: { errors, isSubmitting, isDirty },
   } = form
+
+  // The list hides the links that lead here, but both routes that render this
+  // form - /catalog/products/new and /[id]/edit - are still reachable by URL,
+  // bookmark or back button. Without this an exporter could fill the whole form
+  // in and discover only on Save that the catalogue is ADMIN-write.
+  //
+  // Advisory, exactly like every other ability check on the client: the API is
+  // still the authority and still 403s. This only stops the screen offering
+  // something it cannot deliver. Placed after the hooks above so the early
+  // return never changes how many run.
+  const canWrite = ability.can(isEdit ? 'update' : 'create', 'Product')
+
+  if (!canWrite) {
+    return (
+      <>
+        <PageHeader title={isEdit ? 'Edit product' : 'New product'} />
+        <div className="p-gutter">
+          <EmptyState
+            variant="error"
+            icon={<ShieldAlert />}
+            title="Only administrators can change the catalog"
+            description="Products are master data that every RFQ and quotation line references, so creating and editing them is reserved to ADMIN. You can still open any product to read it."
+            action={
+              <Button asChild variant="secondary">
+                <Link href="/catalog/products">Back to products</Link>
+              </Button>
+            }
+          />
+        </div>
+      </>
+    )
+  }
 
   async function onSubmit(values: CreateProductDto) {
     try {
