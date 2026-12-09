@@ -635,7 +635,7 @@ describe.skipIf(!process.env.DATABASE_URL)('catalog API (integration, real Postg
       expect(res.status).toBe(200)
       // The form prefers the ETag over the row's own version, so it has to be
       // here: without it every first save would 428.
-      expect(res.headers.get('etag')).toMatch(/^W\/"\d+"$/)
+      expect(res.headers.get('etag')).toMatch(/^W\/"v\d+"$/)
       const fetched = (await body(res)).data as unknown as { name: string; version: number }
       expect(fetched.name).toBe(name)
       expect(fetched.version).toBe(1)
@@ -662,7 +662,7 @@ describe.skipIf(!process.env.DATABASE_URL)('catalog API (integration, real Postg
       const patched = await patchCategory(
         req(`/api/catalog/categories/${made.id}`, {
           method: 'PATCH',
-          headers: { 'If-Match': `W/"${made.version}"` },
+          headers: { 'If-Match': `W/"v${made.version}"` },
           body: JSON.stringify({ name: renamed, description: 'Set by an exporter.' }),
         }),
         params(made.id),
@@ -711,7 +711,7 @@ describe.skipIf(!process.env.DATABASE_URL)('catalog API (integration, real Postg
       const moved = await patchCategory(
         req(`/api/catalog/categories/${childRow.id}`, {
           method: 'PATCH',
-          headers: { 'If-Match': `W/"${childRow.version}"` },
+          headers: { 'If-Match': `W/"v${childRow.version}"` },
           body: JSON.stringify({ parentId: null }),
         }),
         params(childRow.id),
@@ -755,7 +755,7 @@ describe.skipIf(!process.env.DATABASE_URL)('catalog API (integration, real Postg
       const ontoSelf = await patchCategory(
         req(`/api/catalog/categories/${topRow.id}`, {
           method: 'PATCH',
-          headers: { 'If-Match': `W/"${topRow.version}"` },
+          headers: { 'If-Match': `W/"v${topRow.version}"` },
           body: JSON.stringify({ parentId: topRow.id }),
         }),
         params(topRow.id),
@@ -765,7 +765,7 @@ describe.skipIf(!process.env.DATABASE_URL)('catalog API (integration, real Postg
       const ontoDescendant = await patchCategory(
         req(`/api/catalog/categories/${topRow.id}`, {
           method: 'PATCH',
-          headers: { 'If-Match': `W/"${topRow.version}"` },
+          headers: { 'If-Match': `W/"v${topRow.version}"` },
           body: JSON.stringify({ parentId: deepRow.id }),
         }),
         params(topRow.id),
