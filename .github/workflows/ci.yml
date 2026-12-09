@@ -23,6 +23,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+
+      # Turborepo runs tasks in strict environment mode, so a variable the app
+      # reads but turbo.json does not declare is filtered out and arrives as
+      # `undefined` - with a green build and no warning anywhere. Cheap, so it
+      # runs before the slow steps.
+      - name: Environment contract (turbo.json)
+        run: pnpm check:env
+
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
