@@ -123,12 +123,33 @@ export function VerificationDetail({
       // Before anything is re-enabled, so no control can be used against a
       // version this component has already superseded.
       if (typeof updated?.version === 'number') setAdopted(updated.version)
+
       setDialog(null)
       setMsg({ kind: 'ok', text: okText })
+
+      // Re-enabled BEFORE the refresh, and the refresh is the last thing this
+      // function does. `router.refresh()` schedules its work in a transition
+      // and the refetch it starts is asynchronous, so an ordinary state update
+      // made after it - which `setBusy(false)` was, sitting in a `finally` -
+      // preempts that transition as the higher priority of the two, and the
+      // refresh is lost. The mutation had still committed and the confirmation
+      // still appeared, so the screen sat on the previous state underneath a
+      // message saying the change was saved: approve a verification and it
+      // still read IN_REVIEW.
+      //
+      // Dropped about a third of the time, and worse mid-workflow, where it
+      // also withheld the next control - Assign only exists once the status
+      // has left DRAFT.
+      //
+      // Ordering is the whole fix, so keep it: every state update first, the
+      // refresh last, and nothing after it. Putting `setBusy(false)` inside the
+      // refresh's transition instead also stops the preemption, but ties
+      // re-enabling the controls to the refetch landing - which left the dialog
+      // open with its buttons disabled whenever the refetch was slow.
+      setBusy(false)
       router.refresh()
     } catch (e) {
       setMsg({ kind: 'err', text: e instanceof Error ? e.message : 'Failed' })
-    } finally {
       setBusy(false)
     }
   }
