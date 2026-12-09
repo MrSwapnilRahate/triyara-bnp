@@ -67,7 +67,9 @@
       "source-map-js": "^1.2.2",
       "vite": "^6.4.4",
       "ws": "^8.23.0",
-      "fast-copy": "^4.1.0"
+      "fast-copy": "^4.1.0",
+      "effect": "^3.22.1",
+      "deepmerge-ts": "^8.0.0"
     }
   },
   "prisma": {
