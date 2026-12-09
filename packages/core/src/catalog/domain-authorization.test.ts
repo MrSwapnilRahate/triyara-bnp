@@ -16,9 +16,14 @@ import { createProductService, type ProductServiceCtx } from './product.service'
  *
  * They shared `ReferenceData` with specification definitions and tag
  * vocabularies, which made "may edit the tag list" and "may delete a product"
- * one permission. Both services already documented the intent - readable by
- * every role, writable by ADMIN only - and the existing service tests pin it,
- * so this change moves where the decision is made and nothing else.
+ * one permission. Splitting them moved where the decision is made and nothing
+ * else: at the time, every role got from the new subjects exactly what
+ * ReferenceData had been giving it.
+ *
+ * F3 is the first thing to use that freedom. The catalogue is now readable by
+ * every internal role, creatable and editable by ADMIN and EXPORTER, and
+ * deletable and restorable by ADMIN alone - while reference data stays
+ * ADMIN-write, which is the divergence the split existed to allow.
  */
 
 const ROLES: Role[] = ['ADMIN', 'EXPORTER', 'VERIFIER', 'READ_ONLY']
@@ -38,18 +43,56 @@ describe.each(CATALOGUE)('%s authorization', (subject) => {
     }
   })
 
-  it.each(['EXPORTER', 'VERIFIER', 'READ_ONLY'] as const)('refuses every write to %s', (role) => {
+  it.each(['VERIFIER', 'READ_ONLY'] as const)('refuses every write to %s', (role) => {
     for (const action of WRITES) {
       expect(ability(role).can(action, subject), `${role} ${action}`).toBe(false)
     }
   })
 
-  it.each(ROLES)('gives %s exactly what ReferenceData used to give it', (role) => {
-    // The migration is behaviour-preserving. If these diverge it has to be a
-    // decision somebody made, not something that leaked out of this refactor.
-    const a = ability(role)
-    for (const action of ['read', ...WRITES, 'manage'] as const) {
-      expect(a.can(action, subject), `${role} ${action}`).toBe(a.can(action, 'ReferenceData'))
+  // F3. EXPORTER is no longer in the list above, and this is the decision that
+  // took it out rather than a relaxation of it. The grant is create and update
+  // only, so the two destructive actions are asserted individually instead of
+  // looping over WRITES.
+  it('lets EXPORTER create and update, but not delete or restore', () => {
+    const em = ability('EXPORTER')
+    expect(em.can('create', subject), 'EXPORTER create').toBe(true)
+    expect(em.can('update', subject), 'EXPORTER update').toBe(true)
+    expect(em.can('delete', subject), 'EXPORTER delete').toBe(false)
+    // `manage` is what guards restore in both catalogue services, so this one
+    // assertion is the whole of "update does not carry undelete with it".
+    expect(em.can('manage', subject), 'EXPORTER manage/restore').toBe(false)
+  })
+
+  it.each(['VERIFIER', 'READ_ONLY'] as const)(
+    'gives %s exactly what ReferenceData used to give it',
+    (role) => {
+      // Still behaviour-preserving for the roles F3 did not touch. If one of
+      // these diverges it has to be a decision somebody made, not something
+      // that leaked out of a refactor.
+      const a = ability(role)
+      for (const action of ['read', ...WRITES, 'manage'] as const) {
+        expect(a.can(action, subject), `${role} ${action}`).toBe(a.can(action, 'ReferenceData'))
+      }
+    },
+  )
+
+  it('deliberately diverges from ReferenceData for EXPORTER', () => {
+    // The parity above was the tripwire that made F3 an explicit decision.
+    // EXPORTER may now write the catalogue while the specification and tag
+    // vocabularies stay ADMIN's, which is exactly the shape the subject split
+    // was introduced to make expressible.
+    const em = ability('EXPORTER')
+    expect(em.can('create', subject)).toBe(true)
+    expect(em.can('create', 'ReferenceData')).toBe(false)
+    expect(em.can('update', subject)).toBe(true)
+    expect(em.can('update', 'ReferenceData')).toBe(false)
+    expect(em.can('read', 'ReferenceData')).toBe(true)
+  })
+
+  it('leaves ADMIN with the whole subject', () => {
+    const admin = ability('ADMIN')
+    for (const action of [...WRITES, 'manage'] as const) {
+      expect(admin.can(action, subject), `ADMIN ${action}`).toBe(true)
     }
   })
 })

@@ -119,6 +119,24 @@ export function buildAbilityFor(roles: Role[]): AppAbility {
         // `manage` and `delete` stay absent, so approving and removing a
         // supplier remain ADMIN's, exactly as before.
         'Supplier',
+        // F3. The catalogue, which was ADMIN-only until now. An exporter owns
+        // commercial sourcing and already maintains the records either side of
+        // it - accounts, suppliers, RFQs, quotations - so needing an
+        // administrator to add a product before it can be quoted was a
+        // bottleneck rather than a boundary.
+        //
+        // Unlike every other subject in this list, this one is NOT
+        // behaviour-preserving: it is a deliberate widening, and the catalogue
+        // authorization tests were rewritten to say so rather than relaxed.
+        //
+        // `delete` stays absent, so removing a product or category remains
+        // ADMIN's. So does `manage`, which is what now guards restore in both
+        // catalogue services - undelete is deliberately NOT reachable through
+        // the `update` granted here. An exporter can switch a product off with
+        // `isActive`, but cannot delete one, and cannot bring back one an
+        // administrator deleted.
+        'Product',
+        'Category',
       ],
     )
     // Triage of website enquiries. `update` only - `create` is deliberately

@@ -102,8 +102,13 @@ describe('the two supplier subjects are genuinely separate', () => {
     const em = ability('EXPORTER')
     expect(em.can('create', 'RFQ')).toBe(true)
     expect(em.can('create', 'Quotation')).toBe(true)
-    expect(em.can('create', 'Product')).toBe(false)
-    expect(em.can('create', 'Category')).toBe(false)
+    // F3 granted the catalogue to EXPORTER deliberately. What this test guards
+    // is that the supplier split did not move it, and that the destructive half
+    // stayed with ADMIN.
+    expect(em.can('create', 'Product')).toBe(true)
+    expect(em.can('create', 'Category')).toBe(true)
+    expect(em.can('delete', 'Product')).toBe(false)
+    expect(em.can('manage', 'Product')).toBe(false)
     expect(em.can('manage', 'AuditLog')).toBe(false)
     expect(em.can('manage', 'User')).toBe(false)
     expect(ability('ADMIN').can('manage', 'AuditLog')).toBe(true)

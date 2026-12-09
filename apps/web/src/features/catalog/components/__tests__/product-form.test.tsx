@@ -168,9 +168,12 @@ describe('ProductForm', () => {
    * The list already hides the links that lead here. These cover the gap that
    * left: both routes rendering this form are reachable by URL, so the form
    * itself has to refuse rather than let someone fill it in and be 403'd on
-   * Save. ADMIN is the only role with catalogue writes - EXPORTER holds
-   * `read all` plus create/update on a list that names neither Product nor
-   * Category, and READ_ONLY holds `read all` alone.
+   * Save.
+   *
+   * Since F3 the catalogue writers are ADMIN and EXPORTER, so the refusals are
+   * asserted against VERIFIER and READ_ONLY, which hold `read all` and no
+   * catalogue write. The form's own gate still picks `update` for edit and
+   * `create` for new, which is why both modes are covered for each role.
    */
   describe('authorization', () => {
     it('renders the create form for an ADMIN', async () => {
@@ -181,11 +184,21 @@ describe('ProductForm', () => {
       expect(document.getElementById('product-form')).not.toBeNull()
     })
 
-    it('refuses the create form to an EXPORTER, with no form to fill in', async () => {
+    it('renders the create form for an EXPORTER - F3 granted the catalogue', async () => {
       server.use(categoryHandler())
       renderWithProviders(<ProductForm />, { roles: ['EXPORTER'] })
 
-      expect(screen.getByText('Only administrators can change the catalog')).toBeInTheDocument()
+      // This asserted a refusal until F3. An exporter now holds
+      // `create Product`, so the form is theirs to submit.
+      expect(screen.getByRole('button', { name: 'Create product' })).toBeInTheDocument()
+      expect(document.getElementById('product-form')).not.toBeNull()
+    })
+
+    it('refuses the create form to a VERIFIER, with no form to fill in', async () => {
+      server.use(categoryHandler())
+      renderWithProviders(<ProductForm />, { roles: ['VERIFIER'] })
+
+      expect(screen.getByText('You cannot change the catalog')).toBeInTheDocument()
       // The point of the gate: no form and no submit control, so the 403 on
       // Save is never reached in the first place.
       expect(document.getElementById('product-form')).toBeNull()
@@ -196,7 +209,7 @@ describe('ProductForm', () => {
       server.use(categoryHandler())
       renderWithProviders(<ProductForm />, { roles: ['READ_ONLY'] })
 
-      expect(screen.getByText('Only administrators can change the catalog')).toBeInTheDocument()
+      expect(screen.getByText('You cannot change the catalog')).toBeInTheDocument()
       expect(document.getElementById('product-form')).toBeNull()
     })
 
@@ -208,11 +221,22 @@ describe('ProductForm', () => {
       expect(document.getElementById('product-form')).not.toBeNull()
     })
 
-    it('refuses the edit form to an EXPORTER - edit checks update, not create', async () => {
+    it('renders the edit form for an EXPORTER - edit checks update, not create', async () => {
       server.use(categoryHandler())
       renderWithProviders(<ProductForm product={PRODUCT} version={3} />, { roles: ['EXPORTER'] })
 
-      expect(screen.getByText('Only administrators can change the catalog')).toBeInTheDocument()
+      // F3 granted `update Product` alongside `create`, so both modes open.
+      // The gate still asks for the right one per mode, which is what keeps
+      // this distinct from the create case above.
+      expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument()
+      expect(document.getElementById('product-form')).not.toBeNull()
+    })
+
+    it('refuses the edit form to a VERIFIER', async () => {
+      server.use(categoryHandler())
+      renderWithProviders(<ProductForm product={PRODUCT} version={3} />, { roles: ['VERIFIER'] })
+
+      expect(screen.getByText('You cannot change the catalog')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
     })
 
@@ -220,13 +244,13 @@ describe('ProductForm', () => {
       server.use(categoryHandler())
       renderWithProviders(<ProductForm product={PRODUCT} version={3} />, { roles: ['READ_ONLY'] })
 
-      expect(screen.getByText('Only administrators can change the catalog')).toBeInTheDocument()
+      expect(screen.getByText('You cannot change the catalog')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
     })
 
     it('leaves a refused user a way back rather than a dead end', async () => {
       server.use(categoryHandler())
-      renderWithProviders(<ProductForm />, { roles: ['EXPORTER'] })
+      renderWithProviders(<ProductForm />, { roles: ['READ_ONLY'] })
 
       expect(screen.getByRole('link', { name: 'Back to products' })).toHaveAttribute(
         'href',

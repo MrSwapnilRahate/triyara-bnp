@@ -71,12 +71,12 @@ Four findings shaped this design. Three have since been resolved by the work tha
 it; they are kept because they explain why the design looks as it does, each marked with its
 current state.
 
-| #      | Finding (as written)                                                                                                                                          | Status now                                                                                                                                                                                                                                |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **F1** | **`@triyara/ui` contains one function — `cn()`.** No design system, no primitives, no tokens beyond a few Tailwind colours (`navy-deep`, `gold`).             | **Resolved.** `@triyara/ui` is now a design system: `tokens.css`, `tokens.ts`, ~30 primitives and a `layout/` set (app shell, sidebar, top bar, user menu, organization switcher). §26 was built as specified.                            |
-| **F2** | **`apps/web` has no data-fetching, form, or table library.** Dependencies are `next`, `next-auth`, `react`, `zod` and workspace packages.                     | **Resolved.** `@tanstack/react-query`, `react-hook-form` + `@hookform/resolvers` and `lucide-react` are direct dependencies. Tables are the in-repo `data-table` primitive — no table library was added.                                  |
-| **F3** | **The exporter role cannot create or edit products**, because the catalog was governed by `ReferenceData` and that subject was absent from the role's grants. | **Still true, for a different reason.** The catalog now has its own `Product` and `Category` subjects, and those are absent from `EXPORTER` too. The tension is unchanged; the recommendation below is restated against the new subjects. |
-| **F4** | **No role except ADMIN has `delete` on anything.** The exporter role has create/update only.                                                                  | **Still true.** `delete` reaches ADMIN only through `manage all`; every later subject split preserved this deliberately. Every destructive control in the portal stays ADMIN-only.                                                        |
+| #      | Finding (as written)                                                                                                                                          | Status now                                                                                                                                                                                                                                                              |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **F1** | **`@triyara/ui` contains one function — `cn()`.** No design system, no primitives, no tokens beyond a few Tailwind colours (`navy-deep`, `gold`).             | **Resolved.** `@triyara/ui` is now a design system: `tokens.css`, `tokens.ts`, ~30 primitives and a `layout/` set (app shell, sidebar, top bar, user menu, organization switcher). §26 was built as specified.                                                          |
+| **F2** | **`apps/web` has no data-fetching, form, or table library.** Dependencies are `next`, `next-auth`, `react`, `zod` and workspace packages.                     | **Resolved.** `@tanstack/react-query`, `react-hook-form` + `@hookform/resolvers` and `lucide-react` are direct dependencies. Tables are the in-repo `data-table` primitive — no table library was added.                                                                |
+| **F3** | **The exporter role cannot create or edit products**, because the catalog was governed by `ReferenceData` and that subject was absent from the role's grants. | **Resolved.** The catalog has its own `Product` and `Category` subjects, and `EXPORTER` now holds `create`/`update` on both. `delete` and `manage` were withheld, and restore moved from `update` to `manage` in the same change so the grant could not reach undelete. |
+| **F4** | **No role except ADMIN has `delete` on anything.** The exporter role has create/update only.                                                                  | **Still true.** `delete` reaches ADMIN only through `manage all`; every later subject split preserved this deliberately. Every destructive control in the portal stays ADMIN-only.                                                                                      |
 
 Two further facts, also updated:
 
@@ -364,7 +364,8 @@ re-granted `EXPORTER` explicitly to keep its answer the same.
 | `RFQ`, `Quotation` create/update                   | ✔     | ✔        | —        | —         | —              |
 | `Supplier` create/update                           | ✔     | ✔        | —        | —         | —              |
 | `QuoteRequest` update _(no role may create)_       | ✔     | ✔        | —        | —         | —              |
-| **`Product`, `Category` create/update**            | ✔     | **—**    | —        | —         | —              |
+| **`Product`, `Category` create/update**            | ✔     | **✔**    | —        | —         | —              |
+| **`Product`, `Category` manage** _(restore)_       | ✔     | **—**    | —        | —         | —              |
 | **`AuditLog` (manage, not read)**                  | ✔     | **—**    | —        | —         | —              |
 | **`delete` (any subject)**                         | ✔     | **—**    | —        | —         | —              |
 | `User`, `Organization` manage                      | ✔     | —        | —        | —         | —              |
@@ -373,7 +374,13 @@ re-granted `EXPORTER` explicitly to keep its answer the same.
 included — see the managed-B2B rule above. Buyer portal reads are authorized by record
 ownership in `buyer-portal.service.ts`, not by any ability here.
 
-Two subjects are worth singling out. `AuditLog` stays at `manage` rather than `read`
+The catalogue needs two rows rather than one. `restore` in both catalogue services asserts
+`manage`, not the `update` it used to and that six other domains still do, so an exporter may
+create and edit a product but cannot bring back one an administrator deleted — restore also
+writes `isActive: true`, which would otherwise re-enable a product that had been deliberately
+switched off (F3).
+
+Two more subjects are worth singling out. `AuditLog` stays at `manage` rather than `read`
 deliberately: every internal role holds `read all`, so a `read AuditLog` rule would hand both
 trails to EXPORTER, VERIFIER and READ_ONLY, and the trail carries before/after payloads for
 every entity in the tenant. `QuoteRequest` has no `create` for any role, because the only way
@@ -384,7 +391,7 @@ reason rather than deleted.
 
 | Module                   | Subject               | Who can write                                 |
 | ------------------------ | --------------------- | --------------------------------------------- |
-| Product catalog          | `Product`, `Category` | **ADMIN only**                                |
+| Product catalog          | `Product`, `Category` | ADMIN, EXPORTER (delete and restore: ADMIN)   |
 | Specifications, tags     | `ReferenceData`       | **ADMIN only**                                |
 | Supplier master          | `Supplier`            | ADMIN, EXPORTER                               |
 | Account supplier profile | `SupplierProfile`     | ADMIN, EXPORTER                               |
@@ -408,10 +415,17 @@ the ability matrix.
 over specification definitions and tag vocabularies, which is more than intended and is
 precisely why those subjects were split apart. `ReferenceData` should stay ADMIN-only.
 
-This remains an open decision and a change to `abilities.ts`, which is out of scope for a
-documentation revision. Until it is made, the product create/edit UI is ADMIN-only and the
-design assumes that. Note that the catalog screens have since shipped under that assumption,
-so this is now a live operational constraint rather than a pre-launch question.
+**Decided and implemented.** `EXPORTER` now holds `create` and `update` on `Product` and
+`Category`. `ReferenceData` stayed ADMIN-only, which is the divergence the subject split existed
+to make expressible.
+
+`delete` was not granted, and neither was `manage`. That second exclusion is the part worth
+remembering: restore in both catalog services was gated on `update`, as it still is in six other
+domains, so the grant would have carried undelete along with it — and restore also writes
+`isActive: true`, re-enabling a product an administrator had deliberately switched off. Both
+catalog services therefore moved restore to `manage` in the same change, following the contract
+quotation restore already used. An exporter can create a product, edit it, and switch it off with
+`isActive`; deleting one and bringing one back remain ADMIN's.
 
 **F4 — quotation approval has a second, invisible gate.** `manage Quotation` (reachable only
 through ADMIN's `manage all`) is additionally required to approve a quotation at or above the
@@ -1203,7 +1217,7 @@ are now closed**; the decision is still open.
 | RFQ supplier invitation (`invite`, `setParticipation`) | RFQ publish flow (§10) — without it, no RFQ reaches ISSUED     | **Closed** — `rfqs/:id/suppliers`, `rfqs/:id/suppliers/:participationId` |
 | Quotation `revise`, `replaceItems`, `setConditions`    | Quotation editing (§11) — without it the module is read-mostly | **Closed** — `quotations/:id/revise`, `/items`, `/conditions`            |
 | Audit log read endpoint                                | Audit UI and per-entity history (§14)                          | **Closed** — `v1/audit`, with its own `AuditLog` subject (ADMIN only)    |
-| **Decision: `EXPORTER` → `Product` + `Category`**      | Whether catalog screens are usable by non-admins (§6, F3)      | **Still open** — and now live, since the catalog screens have shipped    |
+| **Decision: `EXPORTER` → `Product` + `Category`**      | Whether catalog screens are usable by non-admins (§6, F3)      | **Closed** — granted create/update; delete and restore stay ADMIN's      |
 
 ### Wave 1 — Foundation (no user-visible features; everything depends on it)
 
@@ -1249,10 +1263,9 @@ performance pass against §28 budgets · full accessibility audit.
 
 ## Open questions for decision
 
-1. **`EXPORTER` and the catalog (F3).** Grant `Product` + `Category` create/update, or accept
-   that only administrators maintain the product catalog? **Still open, and now live** — the
-   catalog screens have shipped ADMIN-only. `ReferenceData` is no longer the right subject to
-   grant: it would also hand over specification definitions and tag vocabularies.
+1. ~~**`EXPORTER` and the catalog (F3).**~~ **Decided:** granted `Product` + `Category`
+   create/update. `ReferenceData` stayed ADMIN-only, and `delete`/`manage` were withheld — with
+   catalog restore moved from `update` to `manage` so the grant could not reach undelete (§6).
 2. ~~**Design system ownership.**~~ **Decided:** primitives owned in-repo, in `@triyara/ui`, on
    Radix + Tailwind (§26).
 3. **Mobile scope.** Is approve-and-review sufficient (recommended), or is full editing on

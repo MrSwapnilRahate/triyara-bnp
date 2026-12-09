@@ -71,4 +71,67 @@ describe('buildAbilityFor', () => {
     expect(a.can('create', 'Account')).toBe(false)
     expect(a.can('verify', 'Verification')).toBe(false)
   })
+
+  /**
+   * F3 - the catalogue grant, stated at the matrix itself.
+   *
+   * EXPORTER gains create and update on Product and Category. It does not gain
+   * `delete`, and it does not gain `manage`, which is what guards restore in
+   * both catalogue services - so the grant stops short of undelete rather than
+   * carrying it along.
+   */
+  describe('the catalogue grant (F3)', () => {
+    it('gives EXPORTER create and update on both catalogue subjects', () => {
+      const a = buildAbilityFor(['EXPORTER'])
+      for (const subject of ['Product', 'Category'] as const) {
+        expect(a.can('read', subject), `read ${subject}`).toBe(true)
+        expect(a.can('create', subject), `create ${subject}`).toBe(true)
+        expect(a.can('update', subject), `update ${subject}`).toBe(true)
+      }
+    })
+
+    it('withholds delete and restore from EXPORTER', () => {
+      const a = buildAbilityFor(['EXPORTER'])
+      for (const subject of ['Product', 'Category'] as const) {
+        expect(a.can('delete', subject), `delete ${subject}`).toBe(false)
+        // Restore asserts `manage`, so this is the assertion that keeps
+        // undelete out of reach.
+        expect(a.can('manage', subject), `manage ${subject}`).toBe(false)
+      }
+    })
+
+    it('leaves reference data ADMIN-write', () => {
+      // Specification definitions and tag vocabularies are a separate subject
+      // and were deliberately not part of F3.
+      const a = buildAbilityFor(['EXPORTER'])
+      expect(a.can('read', 'ReferenceData')).toBe(true)
+      expect(a.can('create', 'ReferenceData')).toBe(false)
+      expect(a.can('update', 'ReferenceData')).toBe(false)
+    })
+
+    it('grants the catalogue to nobody else', () => {
+      for (const role of ['VERIFIER', 'READ_ONLY'] as const) {
+        const a = buildAbilityFor([role])
+        for (const subject of ['Product', 'Category'] as const) {
+          expect(a.can('read', subject), `${role} read ${subject}`).toBe(true)
+          for (const action of ['create', 'update', 'delete', 'manage'] as const) {
+            expect(a.can(action, subject), `${role} ${action} ${subject}`).toBe(false)
+          }
+        }
+      }
+      // And an external party still reaches none of it.
+      const external = buildAbilityFor(['EXTERNAL_PARTY'])
+      expect(external.can('read', 'Product')).toBe(false)
+      expect(external.can('create', 'Product')).toBe(false)
+    })
+
+    it('keeps ADMIN whole', () => {
+      const a = buildAbilityFor(['ADMIN'])
+      for (const subject of ['Product', 'Category'] as const) {
+        for (const action of ACTIONS) {
+          expect(a.can(action, subject), `ADMIN ${action} ${subject}`).toBe(true)
+        }
+      }
+    })
+  })
 })
