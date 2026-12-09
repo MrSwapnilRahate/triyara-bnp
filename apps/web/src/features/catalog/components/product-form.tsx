@@ -34,8 +34,8 @@ import { useAbility } from '@/lib/ability-context'
 import { ApiError } from '@/lib/api-client'
 import { describeApiError } from '@/lib/api-error'
 
+import { useCategories } from '../api/categories'
 import { useCreateProduct, useUpdateProduct } from '../api/products'
-import { useCategories } from '../api/reference'
 import type { Product } from '../types'
 
 /**

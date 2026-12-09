@@ -27,8 +27,8 @@ import { SortableHeader } from '@/components/data/sortable-header'
 import { Can } from '@/lib/ability-context'
 import { nextSort, useListState } from '@/lib/list-state'
 
+import { useCategories } from '../api/categories'
 import { useProducts, useRestoreProduct } from '../api/products'
-import { useCategories } from '../api/reference'
 
 /** Every search param this screen reads. Declared so the compiler checks them. */
 interface ProductListParams {
