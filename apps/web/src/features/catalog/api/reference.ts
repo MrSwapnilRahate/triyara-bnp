@@ -31,8 +31,9 @@ export function useCategories(query: Partial<ListCategoriesQuery> = {}) {
 }
 
 /**
- * Undoes a soft delete. `update Category` - ADMIN only, matching the rest of
- * the catalogue's write boundary.
+ * Undoes a soft delete. `manage Category` - ADMIN only. An exporter holds
+ * create/update on the catalogue since F3, so undelete is guarded by the
+ * stricter ability rather than riding along with the edit permission.
  */
 export function useRestoreCategory() {
   const queryClient = useQueryClient()
