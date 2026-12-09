@@ -51,7 +51,14 @@ describe('a boundary must still render', () => {
   it('does not rethrow when Sentry throws', () => {
     // The boundary's job is to show the user something useful. If reporting
     // threw, the boundary itself would fail and the user would get nothing.
-    captureException.mockImplementation(() => {
+    //
+    // `...Once` rather than a persistent implementation, and deliberately so:
+    // under vitest 4 a throwing implementation left installed for the whole
+    // test surfaces as the test's own error even though `reportClientError`
+    // catches it, which would report a failure for behaviour that is correct.
+    // Scoping the throw to the single call under test says what we mean - this
+    // one report fails - and leaves no throwing mock behind it.
+    captureException.mockImplementationOnce(() => {
       throw new Error('SDK not initialised')
     })
 
