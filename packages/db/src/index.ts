@@ -1,3 +1,4 @@
+export { type AdvisoryLockOutcome, withAdvisoryLock } from './advisory-lock'
 export { prisma } from './client'
 export {
   type AccountListResult,

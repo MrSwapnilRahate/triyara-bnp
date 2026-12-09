@@ -119,15 +119,35 @@ export const paymentTermSchema = z.object({
 })
 export type PaymentTermDto = z.infer<typeof paymentTermSchema>
 
-export const exchangeRateSchema = z.object({
-  fromCurrency: iso4217,
-  toCurrency: iso4217,
-  rate: z.coerce.number().positive().finite(),
-  effectiveFrom: z.coerce.date(),
-  effectiveTo: z.coerce.date().optional(),
-  source: exchangeRateSourceSchema.default('MANUAL'),
-})
+/** Every field optional, for a PATCH. `code` included: it is correctable. */
+export const updatePaymentTermSchema = paymentTermSchema.partial()
+export type UpdatePaymentTermDto = z.infer<typeof updatePaymentTermSchema>
+
+export const exchangeRateSchema = z
+  .object({
+    fromCurrency: iso4217,
+    toCurrency: iso4217,
+    rate: z.coerce.number().positive().finite(),
+    effectiveFrom: z.coerce.date(),
+    effectiveTo: z.coerce.date().optional(),
+    source: exchangeRateSourceSchema.default('MANUAL'),
+  })
+  // Both are enforced by the database too - a CHECK for the currencies and an
+  // exclusion constraint for the window - but a 422 naming the field is a
+  // better answer than a 409 naming a constraint.
+  .refine((r) => r.fromCurrency !== r.toCurrency, {
+    message: 'A rate must convert between two different currencies.',
+    path: ['toCurrency'],
+  })
+  .refine((r) => r.effectiveTo === undefined || r.effectiveTo > r.effectiveFrom, {
+    message: 'A rate cannot stop applying before it started.',
+    path: ['effectiveTo'],
+  })
 export type ExchangeRateDto = z.infer<typeof exchangeRateSchema>
+
+/** Ending a rate's validity: the temporal form of deactivating one. */
+export const closeExchangeRateSchema = z.object({ effectiveTo: z.coerce.date() })
+export type CloseExchangeRateDto = z.infer<typeof closeExchangeRateSchema>
 
 // ---- Quotation header ----
 

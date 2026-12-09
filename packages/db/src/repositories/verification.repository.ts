@@ -331,29 +331,58 @@ export const verificationRepository: VerificationRepository = {
     })
   },
 
+  /**
+   * Lapses every verification whose validity has run out.
+   *
+   * Each row is updated against the status AND the version it was read with,
+   * not by id alone. The scheduled sweep competes with people working in the
+   * application: a reviewer who suspends a due verification between the select
+   * below and the write would otherwise have their decision overwritten with
+   * EXPIRED, and - worse - the history would record a `VERIFIED -> EXPIRED`
+   * transition that never happened, because `fromStatus` is written from what
+   * the sweep read rather than from what the row actually held.
+   *
+   * So the guard is in the `where`, where the database can enforce it, and the
+   * history row is written only for a row the update actually changed. A
+   * verification that moved under us is skipped and simply not returned: it is
+   * somebody else's decision, and the next sweep will reconsider it if it is
+   * still due.
+   */
   async markExpired(orgId) {
     const now = new Date()
     const due = await prisma.verification.findMany({
       where: { organizationId: orgId, status: 'VERIFIED', expiresAt: { lt: now } },
       select: { id: true, version: true },
     })
+
+    const expired: string[] = []
     for (const v of due) {
-      await prisma.verification.update({
-        where: { id: v.id },
-        data: {
-          status: 'EXPIRED',
-          version: { increment: 1 },
-          history: {
-            create: {
-              fromStatus: 'VERIFIED',
-              toStatus: 'EXPIRED',
-              action: 'verification.expired',
-              actorId: 'system',
-            },
+      // One transaction per row: the claim and its history entry are one fact,
+      // and a crash between them would leave a lapse nobody can account for.
+      const applied = await prisma.$transaction(async (tx) => {
+        const result = await tx.verification.updateMany({
+          // `status` as well as `version`, so this cannot win against a
+          // concurrent decision even if that decision left the version alone.
+          where: { id: v.id, organizationId: orgId, status: 'VERIFIED', version: v.version },
+          data: { status: 'EXPIRED', version: { increment: 1 } },
+        })
+        if (result.count === 0) return false
+
+        await tx.verificationHistory.create({
+          data: {
+            verificationId: v.id,
+            fromStatus: 'VERIFIED',
+            toStatus: 'EXPIRED',
+            action: 'verification.expired',
+            actorId: 'system',
           },
-        },
+        })
+        return true
       })
+
+      if (applied) expired.push(v.id)
     }
-    return due.map((v) => v.id)
+
+    return expired
   },
 }

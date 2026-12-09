@@ -1078,6 +1078,36 @@ export const quotationRepository = {
       return after
     })
   },
+
+  /**
+   * Offers whose validity has run out and which have not been dealt with.
+   *
+   * The statuses are the ones the service's own transition table allows to
+   * reach EXPIRED, named here as a filter rather than inferred: an ACCEPTED or
+   * REJECTED offer has been decided, and a sweep that lapsed one would rewrite
+   * a commercial outcome. DRAFT and APPROVED are excluded for the opposite
+   * reason - they were never sent, so there is no commitment to lapse.
+   *
+   * Returns the version with the id because expiry goes through the service's
+   * `expire`, which takes the version it expects: the sweep competes with
+   * people working in the application and must lose that race rather than
+   * overwrite it.
+   */
+  listDueForExpiry(
+    organizationId: string,
+    now: Date = new Date(),
+  ): Promise<Array<{ id: string; version: number }>> {
+    return prisma.quotation.findMany({
+      where: {
+        organizationId,
+        deletedAt: null,
+        status: { in: ['SENT', 'UNDER_NEGOTIATION'] },
+        validUntil: { lt: now },
+      },
+      select: { id: true, version: true },
+      orderBy: { validUntil: 'asc' },
+    })
+  },
 }
 
 export type QuotationRepository = typeof quotationRepository
