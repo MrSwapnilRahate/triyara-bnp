@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { http, HttpResponse, ok, server } from '@/test/msw'
+import { detail, http, HttpResponse, ok, server } from '@/test/msw'
 import { renderWithProviders } from '@/test/render'
 
 import { ProductForm } from '../product-form'
@@ -257,5 +257,87 @@ describe('ProductForm', () => {
         '/catalog/products',
       )
     })
+  })
+})
+
+/**
+ * The version this form writes back with.
+ *
+ * `STALE_TIME.detail` is 0, so the edit page refetches on every mount and React
+ * Query serves the cached record first, with `isPending` already false. The form
+ * is mounted from the stale snapshot and re-rendered with the fresh one - which
+ * the `rerender` below does literally.
+ *
+ * `defaultValues` is read once, so the fields stay stale. Reading `version` at
+ * submit time therefore paired stale values with the CURRENT version: an
+ * If-Match the server accepts, overwriting another edit with no 412 and no
+ * warning.
+ */
+describe('ProductForm \u00b7 stale version protection', () => {
+  const PRODUCT = {
+    id: 'p1',
+    sku: 'TRY-TUR-001',
+    name: 'Turmeric Powder',
+    categoryId: 'c1',
+    shortDescription: null,
+    description: null,
+    brand: null,
+    countryOfOrigin: null,
+    hsCode: null,
+    status: 'DRAFT' as const,
+    isActive: true,
+    version: 3,
+  } as unknown as Parameters<typeof ProductForm>[0]['product']
+
+  it('sends the version its values came from, not one a refetch advanced to', async () => {
+    let sentIfMatch: string | null = null
+    let sentName: string | undefined
+
+    server.use(
+      categoryHandler(),
+      http.patch('/api/catalog/products/:id', async ({ request }) => {
+        sentIfMatch = request.headers.get('if-match')
+        sentName = ((await request.json()) as { name?: string }).name
+        return detail({ ...PRODUCT, version: 4 }, 4)
+      }),
+    )
+
+    const view = renderWithProviders(<ProductForm product={PRODUCT} version={3} />)
+    await screen.findByLabelText(/^Name/)
+
+    view.rerender(
+      <ProductForm
+        product={{ ...PRODUCT!, name: 'Renamed by someone else', version: 4 }}
+        version={4}
+      />,
+    )
+
+    expect(screen.getByLabelText(/^Name/)).toHaveValue('Turmeric Powder')
+
+    await userEvent.type(screen.getByLabelText(/^Name/), ' Fine')
+    submitForm()
+
+    await waitFor(() => expect(sentIfMatch).not.toBeNull())
+    expect(sentIfMatch).toBe('W/"v3"')
+    expect(sentName).toBe('Turmeric Powder Fine')
+  })
+
+  it('still sends the current version on an ordinary edit', async () => {
+    let sentIfMatch: string | null = null
+    server.use(
+      categoryHandler(),
+      http.patch('/api/catalog/products/:id', ({ request }) => {
+        sentIfMatch = request.headers.get('if-match')
+        return detail({ ...PRODUCT, version: 4 }, 4)
+      }),
+    )
+
+    renderWithProviders(<ProductForm product={PRODUCT} version={3} />)
+    await screen.findByLabelText(/^Name/)
+
+    await userEvent.type(screen.getByLabelText(/^Name/), ' Fine')
+    submitForm()
+
+    await waitFor(() => expect(sentIfMatch).toBe('W/"v3"'))
   })
 })

@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation'
 import { describe, expect, it, vi } from 'vitest'
 
 import { expectNoAxeViolations } from '@/test/axe'
-import { fail, http, HttpResponse, ok, server } from '@/test/msw'
+import { detail, fail, http, HttpResponse, ok, server } from '@/test/msw'
 import { renderWithProviders } from '@/test/render'
 
 import { RfqForm } from '../rfq-form'
@@ -166,5 +166,69 @@ describe('RfqForm', () => {
   it('has no axe violations', async () => {
     const { container } = renderWithProviders(<RfqForm />)
     await expectNoAxeViolations(container)
+  })
+})
+
+/**
+ * The version this form writes back with.
+ *
+ * `STALE_TIME.detail` is 0, so the edit page refetches on every mount and React
+ * Query serves the cached record first, with `isPending` already false. The form
+ * is mounted from the stale snapshot and re-rendered with the fresh one - which
+ * the `rerender` below does literally.
+ *
+ * `defaultValues` is read once, so the fields stay stale. Reading `version` at
+ * submit time therefore paired stale values with the CURRENT version: an
+ * If-Match the server accepts, overwriting another edit with no 412.
+ */
+describe('RfqForm \u00b7 stale version protection', () => {
+  it('sends the version its values came from, not one a refetch advanced to', async () => {
+    const RFQ = makeRfq({ version: 3, title: 'Cardamom Q4' })
+    let sentIfMatch: string | null = null
+    let sentTitle: string | undefined
+
+    server.use(
+      http.patch('/api/rfqs/:id', async ({ request }) => {
+        sentIfMatch = request.headers.get('if-match')
+        sentTitle = ((await request.json()) as { title?: string }).title
+        return detail({ ...RFQ, version: 4 }, 4)
+      }),
+    )
+
+    const view = renderWithProviders(<RfqForm rfq={RFQ} version={3} />)
+    await screen.findByLabelText(/^title/i)
+
+    view.rerender(
+      <RfqForm rfq={makeRfq({ version: 4, title: 'Renamed by someone else' })} version={4} />,
+    )
+
+    expect(screen.getByLabelText(/^title/i)).toHaveValue('Cardamom Q4')
+
+    const { container } = view
+    await userEvent.type(screen.getByLabelText(/^title/i), ' Urgent')
+    submit(container).requestSubmit()
+
+    await waitFor(() => expect(sentIfMatch).not.toBeNull())
+    expect(sentIfMatch).toBe('W/"v3"')
+    expect(sentTitle).toBe('Cardamom Q4 Urgent')
+  })
+
+  it('still sends the current version on an ordinary edit', async () => {
+    const RFQ = makeRfq({ version: 3, title: 'Cardamom Q4' })
+    let sentIfMatch: string | null = null
+    server.use(
+      http.patch('/api/rfqs/:id', ({ request }) => {
+        sentIfMatch = request.headers.get('if-match')
+        return detail({ ...RFQ, version: 4 }, 4)
+      }),
+    )
+
+    const { container } = renderWithProviders(<RfqForm rfq={RFQ} version={3} />)
+    await screen.findByLabelText(/^title/i)
+
+    await userEvent.type(screen.getByLabelText(/^title/i), ' Urgent')
+    submit(container).requestSubmit()
+
+    await waitFor(() => expect(sentIfMatch).toBe('W/"v3"'))
   })
 })
