@@ -112,7 +112,10 @@ export function createCategoryService({ repo, events }: CategoryServiceDeps) {
       id: string,
       expectedVersion: number,
     ): Promise<CategoryRecord> {
-      assertAbility(ctx, 'update', 'Category')
+      // `manage`, not `update` - see the note on product restore. EXPORTER now
+      // holds `create`/`update` on the category tree, and undeleting a category
+      // re-parents its subtree back into the hierarchy, so it stays ADMIN's.
+      assertAbility(ctx, 'manage', 'Category')
       const category = await repo.restore(mutationCtx(ctx), id, expectedVersion)
       await emit(ctx, 'category.restored', { categoryId: category.id })
       return category

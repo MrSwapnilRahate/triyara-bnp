@@ -4,7 +4,9 @@ import { productService } from '@/lib/catalog-service'
 
 type Params = { params: Promise<{ id: string }> }
 
-// POST /api/catalog/products/:id/restore - undoes a soft delete. Authorized `update Product` - ADMIN only.
+// POST /api/catalog/products/:id/restore - undoes a soft delete. Authorized
+// `manage Product`, so ADMIN only: EXPORTER holds create/update on the
+// catalogue since F3, and undelete is deliberately not part of that grant.
 //
 // If-Match is required for the same reason it is on the delete: the version
 // proves the caller is acting on the record they last read, so a stale tab

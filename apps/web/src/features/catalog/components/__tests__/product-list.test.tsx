@@ -129,12 +129,22 @@ describe('ProductList', () => {
       expect(screen.getByRole('link', { name: 'New product' })).toBeInTheDocument()
     })
 
-    it('HIDES New product from an EXPORTER - the catalogue is ADMIN-write', async () => {
+    it('shows New product to an EXPORTER - F3 granted the catalogue', async () => {
       server.use(...handlers())
       renderWithProviders(<ProductList />, { roles: ['EXPORTER'] })
       await screen.findByRole('table')
-      // Hidden, not disabled: a greyed control teaches an exporter only
-      // that something exists they cannot have, and the API would 403 anyway.
+      // This asserted the opposite until F3. An exporter now holds
+      // create/update on Product, so the control is theirs.
+      expect(screen.getByRole('link', { name: 'New product' })).toBeInTheDocument()
+    })
+
+    it('still HIDES New product from a VERIFIER', async () => {
+      // Hidden, not disabled: a greyed control teaches a reader only that
+      // something exists they cannot have, and the API would 403 anyway.
+      // READ_ONLY is covered by the test below.
+      server.use(...handlers())
+      renderWithProviders(<ProductList />, { roles: ['VERIFIER'] })
+      await screen.findByRole('table')
       expect(screen.queryByRole('link', { name: 'New product' })).toBeNull()
     })
 

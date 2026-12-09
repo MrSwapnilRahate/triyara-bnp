@@ -21,7 +21,8 @@ import { renderWithProviders } from '@/test/render'
  * its own pair rather than a shared assumption:
  *
  *   RFQ, Supplier   `update`   ADMIN + EXPORTER
- *   Product         `update`   ADMIN only - only ADMIN writes the catalogue
+ *   Product         `manage`   ADMIN only - an exporter may edit the catalogue
+ *                              since F3, but not undelete from it
  *   Quotation       `manage`   ADMIN only, stricter than the rest
  */
 

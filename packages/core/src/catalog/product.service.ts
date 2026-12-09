@@ -128,7 +128,14 @@ export function createProductService({ repo, events }: ProductServiceDeps) {
       id: string,
       expectedVersion: number,
     ): Promise<ProductRecord> {
-      assertAbility(ctx, 'update', 'Product')
+      // `manage`, not `update` - the same contract quotation restore uses, and
+      // for the same reason: undoing a deletion is an administrative act rather
+      // than an edit. It matters here because EXPORTER now holds
+      // `create`/`update` on the catalogue. Were this still `update`, that
+      // grant would have carried undelete with it silently, and restore also
+      // writes `isActive: true`, so it would re-enable a product an
+      // administrator had deliberately switched off.
+      assertAbility(ctx, 'manage', 'Product')
       const product = await repo.restore(mutationCtx(ctx), id, expectedVersion)
       await emit(ctx, 'product.restored', { productId: product.id, sku: product.sku })
       return product

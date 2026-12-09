@@ -130,9 +130,10 @@ export function ProductList() {
         title="Products"
         description="Catalog master data. Every RFQ and quotation line references a product here."
         actions={
-          // The catalogue is governed by `Product`, which only ADMIN can write.
-          // Hidden rather than disabled: a greyed button teaches an export
-          // manager only that something exists they cannot have (§4, §6).
+          // The catalogue is governed by `Product`, which ADMIN and EXPORTER
+          // can write since F3. Hidden rather than disabled: a greyed button
+          // teaches a reader only that something exists they cannot have
+          // (§4, §6).
           <Can action="create" subject="Product">
             <Button asChild variant="primary" leadingIcon={<Plus />}>
               <Link href="/catalog/products/new">New product</Link>
@@ -283,7 +284,11 @@ export function ProductList() {
                     <DataTableCell>
                       {product.deletedAt ? (
                         <RestoreAction
-                          action="update"
+                          // `manage`, matching the service. An exporter holds
+                          // create/update here but not this, so the control has
+                          // to ask for the ability the API will actually check -
+                          // otherwise it renders a button that 403s.
+                          action="manage"
                           subject="Product"
                           label={product.name}
                           noun="product"

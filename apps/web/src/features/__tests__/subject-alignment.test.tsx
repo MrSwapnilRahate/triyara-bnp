@@ -345,10 +345,12 @@ describe('every configured role keeps exactly the access it had', () => {
     // decision somebody made, not something that leaked out of a refactor.
     const a = buildAbilityFor([role])
     const pairs: Array<[string, string, string]> = [
-      ['create', 'ReferenceData', 'Product'],
-      ['update', 'ReferenceData', 'Product'],
+      // The catalogue's `create` and `update` pairs are gone from this table:
+      // F3 granted both to EXPORTER while reference data stayed ADMIN-write, so
+      // they no longer answer alike. That divergence is asserted on its own
+      // below. `delete` still pairs, for every role.
       ['delete', 'ReferenceData', 'Product'],
-      ['create', 'ReferenceData', 'Category'],
+      ['delete', 'ReferenceData', 'Category'],
       ['create', 'Account', 'RFQ'],
       ['update', 'Account', 'RFQ'],
       ['manage', 'Account', 'RFQ'],
@@ -370,12 +372,45 @@ describe('every configured role keeps exactly the access it had', () => {
     }
   })
 
-  it('keeps ADMIN as the only writer of the catalogue', () => {
-    expect(buildAbilityFor(['ADMIN']).can('create', 'Product')).toBe(true)
-    for (const role of ['EXPORTER', 'VERIFIER', 'READ_ONLY'] as Role[]) {
+  it('makes ADMIN and EXPORTER the writers of the catalogue, and nobody else', () => {
+    // F3. EXPORTER moved out of the refused list deliberately; VERIFIER and
+    // READ_ONLY stay in it.
+    for (const role of ['ADMIN', 'EXPORTER'] as Role[]) {
+      expect(buildAbilityFor([role]).can('create', 'Product'), role).toBe(true)
+      expect(buildAbilityFor([role]).can('create', 'Category'), role).toBe(true)
+      expect(buildAbilityFor([role]).can('update', 'Product'), role).toBe(true)
+      expect(buildAbilityFor([role]).can('update', 'Category'), role).toBe(true)
+    }
+    for (const role of ['VERIFIER', 'READ_ONLY'] as Role[]) {
       expect(buildAbilityFor([role]).can('create', 'Product'), role).toBe(false)
       expect(buildAbilityFor([role]).can('create', 'Category'), role).toBe(false)
     }
+  })
+
+  it('keeps the destructive half of the catalogue with ADMIN', () => {
+    // The boundary F3 had to hold: delete stays ADMIN's, and so does restore,
+    // which both catalogue services guard with `manage` rather than `update`
+    // precisely so the F3 grant could not reach it.
+    const admin = buildAbilityFor(['ADMIN'])
+    const em = buildAbilityFor(['EXPORTER'])
+    for (const subject of ['Product', 'Category'] as const) {
+      expect(admin.can('delete', subject), `ADMIN delete ${subject}`).toBe(true)
+      expect(admin.can('manage', subject), `ADMIN manage ${subject}`).toBe(true)
+      expect(em.can('delete', subject), `EXPORTER delete ${subject}`).toBe(false)
+      expect(em.can('manage', subject), `EXPORTER manage ${subject}`).toBe(false)
+    }
+  })
+
+  it('diverges from reference data for EXPORTER, deliberately', () => {
+    // This is the pair the parity table above gave up, stated as the decision
+    // it is: the catalogue is an exporter's to maintain, the specification and
+    // tag vocabularies are not.
+    const em = buildAbilityFor(['EXPORTER'])
+    expect(em.can('create', 'Product')).toBe(true)
+    expect(em.can('update', 'Category')).toBe(true)
+    expect(em.can('read', 'ReferenceData')).toBe(true)
+    expect(em.can('create', 'ReferenceData')).toBe(false)
+    expect(em.can('update', 'ReferenceData')).toBe(false)
   })
 
   it('keeps EXPORTER able to raise RFQs and quotations but not to award them', () => {

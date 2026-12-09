@@ -34,6 +34,7 @@ const {
   PATCH: patchProduct,
   DELETE: deleteProduct,
 } = await import('./products/[id]/route')
+const { POST: restoreProduct } = await import('./products/[id]/restore/route')
 const { GET: listSpecifications } = await import('./specifications/route')
 const { GET: listTags } = await import('./tags/route')
 
@@ -315,8 +316,10 @@ describe.skipIf(!process.env.DATABASE_URL)('catalog API (integration, real Postg
     expect(found.length).toBeGreaterThan(0)
   })
 
-  it('refuses a write from a non-admin with 403 but still allows the read', async () => {
-    authState.roles = ['EXPORTER']
+  it('refuses a write from a role without the catalogue with 403, but allows the read', async () => {
+    // EXPORTER was here until F3; VERIFIER holds `read all` and no catalogue
+    // write, so it is what proves the 403 path still works.
+    authState.roles = ['VERIFIER']
     try {
       const denied = await createProduct(
         req('/api/catalog/products', {
@@ -331,6 +334,161 @@ describe.skipIf(!process.env.DATABASE_URL)('catalog API (integration, real Postg
     } finally {
       authState.roles = ['ADMIN']
     }
+  })
+
+  /**
+   * F3 at the HTTP boundary, against real PostgreSQL.
+   *
+   * The ability and service tests prove the matrix and that the services
+   * consult it. These prove the whole stack agrees, and - the assertion that
+   * carries the policy - that an exporter's `update` does not open DELETE or
+   * the restore endpoint.
+   */
+  it('lets an EXPORTER create and update a product through the API', async () => {
+    authState.roles = ['EXPORTER']
+    try {
+      const sku = `API-${uniq()}`
+      const created = await createProduct(
+        req('/api/catalog/products', {
+          method: 'POST',
+          body: JSON.stringify({ sku, name: `Exporter ${uniq()}`, categoryId }),
+        }),
+      )
+      expect(created.status).toBe(201)
+      const product = (await body(created)).data as unknown as { id: string; version: number }
+
+      const patched = await patchProduct(
+        req(`/api/catalog/products/${product.id}`, {
+          method: 'PATCH',
+          headers: { 'If-Match': `W/"v${product.version}"` },
+          body: JSON.stringify({ name: `Renamed ${uniq()}` }),
+        }),
+        params(product.id),
+      )
+      expect(patched.status).toBe(200)
+    } finally {
+      authState.roles = ['ADMIN']
+    }
+  })
+
+  it('refuses an EXPORTER both DELETE and the restore endpoint with 403', async () => {
+    // Created and deleted as ADMIN, so the row genuinely exists and is
+    // genuinely soft-deleted before the exporter is tested against it.
+    const created = await createProduct(
+      req('/api/catalog/products', {
+        method: 'POST',
+        body: JSON.stringify({ sku: `API-${uniq()}`, name: `Doomed ${uniq()}`, categoryId }),
+      }),
+    )
+    const product = (await body(created)).data as unknown as { id: string; version: number }
+
+    authState.roles = ['EXPORTER']
+    try {
+      const deleteDenied = await deleteProduct(
+        req(`/api/catalog/products/${product.id}`, {
+          method: 'DELETE',
+          headers: { 'If-Match': `W/"v${product.version}"` },
+        }),
+        params(product.id),
+      )
+      expect(deleteDenied.status).toBe(403)
+    } finally {
+      authState.roles = ['ADMIN']
+    }
+
+    // ADMIN removes it, so there is a deleted row to attempt a restore on.
+    const removed = await deleteProduct(
+      req(`/api/catalog/products/${product.id}`, {
+        method: 'DELETE',
+        headers: { 'If-Match': `W/"v${product.version}"` },
+      }),
+      params(product.id),
+    )
+    expect(removed.status).toBe(200)
+    const deleted = (await body(removed)).data as unknown as { version: number }
+
+    authState.roles = ['EXPORTER']
+    try {
+      const restoreDenied = await restoreProduct(
+        req(`/api/catalog/products/${product.id}/restore`, {
+          method: 'POST',
+          headers: { 'If-Match': `W/"v${deleted.version}"` },
+        }),
+        params(product.id),
+      )
+      // The assertion the whole change turns on: restore asserts `manage`, so
+      // the create/update grant cannot reach it.
+      expect(restoreDenied.status).toBe(403)
+    } finally {
+      authState.roles = ['ADMIN']
+    }
+  })
+
+  it('lets an EXPORTER create and update a category, but not delete one', async () => {
+    authState.roles = ['EXPORTER']
+    try {
+      const created = await createCategory(
+        req('/api/catalog/categories', {
+          method: 'POST',
+          body: JSON.stringify({ name: `Exporter cat ${uniq()}` }),
+        }),
+      )
+      expect(created.status).toBe(201)
+      const category = (await body(created)).data as unknown as { id: string; version: number }
+
+      const patched = await patchCategory(
+        req(`/api/catalog/categories/${category.id}`, {
+          method: 'PATCH',
+          headers: { 'If-Match': `W/"v${category.version}"` },
+          body: JSON.stringify({ name: `Renamed cat ${uniq()}` }),
+        }),
+        params(category.id),
+      )
+      expect(patched.status).toBe(200)
+
+      const deleteDenied = await deleteCategory(
+        req(`/api/catalog/categories/${category.id}`, {
+          method: 'DELETE',
+          headers: { 'If-Match': `W/"v${category.version + 1}"` },
+        }),
+        params(category.id),
+      )
+      expect(deleteDenied.status).toBe(403)
+    } finally {
+      authState.roles = ['ADMIN']
+    }
+  })
+
+  it('records the exporter as the actor on a catalogue write', async () => {
+    // Tenant isolation and the audit trail come from the mutation context, not
+    // the ability, so widening the grant must leave both intact.
+    authState.roles = ['EXPORTER']
+    let created: { id: string }
+    try {
+      const res = await createProduct(
+        req('/api/catalog/products', {
+          method: 'POST',
+          headers: { 'x-request-id': 'f3-exporter-probe' },
+          body: JSON.stringify({
+            sku: `API-${uniq().toUpperCase()}`,
+            name: `Audited by exporter ${uniq()}`,
+            categoryId,
+          }),
+        }),
+      )
+      expect(res.status).toBe(201)
+      created = (await body(res)).data as unknown as { id: string }
+    } finally {
+      authState.roles = ['ADMIN']
+    }
+
+    const audit = await prisma.auditLog.findFirst({
+      where: { entityType: 'Product', entityId: created.id, action: 'product.created' },
+    })
+    expect(audit).not.toBeNull()
+    expect(audit!.actorId).toBe(authState.userId)
+    expect(audit!.organizationId).toBe(authState.organizationId)
+    expect(audit!.requestId).toBe('f3-exporter-probe')
   })
 
   it('isolates by organization: another org cannot read this org rows', async () => {

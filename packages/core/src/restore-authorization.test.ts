@@ -25,15 +25,19 @@ import { createSupplierMasterService } from './supplier-management/supplier.serv
  * The contract is NOT uniform, and that is deliberate:
  *
  *   RFQ, Supplier      restore -> `update`   ADMIN + EXPORTER
- *   Product, Category  restore -> `update`   ADMIN only, because the catalogue
- *                                            is readable by all and writable by
- *                                            ADMIN alone
+ *   Product, Category  restore -> `manage`   ADMIN only, stricter than the
+ *                                            `update` an exporter now holds on
+ *                                            the catalogue - see below
  *   Quotation          restore -> `manage`   ADMIN only, stricter on purpose -
  *                                            a quotation a buyer has seen is a
  *                                            record, so restoring one is an
  *                                            administrative act, not an edit
  *
- * No ability grant was changed to make any of this work.
+ * Product and Category used `update` like the rest until F3 granted EXPORTER
+ * create/update on the catalogue. `update` would then have carried undelete
+ * with it, so both moved to `manage` in that change - the one place where a
+ * grant and a restore contract were adjusted together, and the reason the
+ * exclusion is now asserted against `manage` rather than `update`.
  */
 
 const ROLES: Role[] = ['ADMIN', 'EXPORTER', 'VERIFIER', 'READ_ONLY']
@@ -161,8 +165,35 @@ describe('the restore contract is not uniform, and that is deliberate', () => {
     const em = buildAbilityFor(['EXPORTER'])
     expect(em.can('update', 'RFQ')).toBe(true)
     expect(em.can('update', 'Supplier')).toBe(true)
-    expect(em.can('update', 'Product')).toBe(false)
-    expect(em.can('update', 'Category')).toBe(false)
+
+    // F3 changed how the catalogue reaches this conclusion without changing
+    // the conclusion. EXPORTER now holds `update` on both subjects, so the
+    // old assertions here would pass an exporter straight into restore - which
+    // is why the two services moved to `manage` in the same change. The
+    // exclusion is now stated against the ability restore actually checks.
+    expect(em.can('update', 'Product')).toBe(true)
+    expect(em.can('update', 'Category')).toBe(true)
+    expect(em.can('manage', 'Product')).toBe(false)
+    expect(em.can('manage', 'Category')).toBe(false)
+  })
+
+  it('does not let the F3 catalogue grant reach undelete', () => {
+    // The one invariant F3 had to preserve: an exporter may edit a product and
+    // may switch it off through `isActive`, but may not delete one and may not
+    // bring back one an administrator deleted. Restore also writes
+    // `isActive: true`, so sharing `update` would have re-enabled a product
+    // that had been deliberately disabled.
+    const em = buildAbilityFor(['EXPORTER'])
+    for (const subject of ['Product', 'Category'] as Subject[]) {
+      expect(em.can('create', subject), `EXPORTER create ${subject}`).toBe(true)
+      expect(em.can('update', subject), `EXPORTER update ${subject}`).toBe(true)
+      expect(em.can('delete', subject), `EXPORTER delete ${subject}`).toBe(false)
+      expect(em.can('manage', subject), `EXPORTER manage ${subject}`).toBe(false)
+    }
+    // ADMIN keeps both, through `manage all`.
+    const admin = buildAbilityFor(['ADMIN'])
+    expect(admin.can('manage', 'Product')).toBe(true)
+    expect(admin.can('manage', 'Category')).toBe(true)
   })
 
   it('keeps quotation restore above the rest', () => {

@@ -93,8 +93,13 @@ describe('the two subjects are genuinely separate', () => {
     const em = buildAbilityFor(['EXPORTER'])
     expect(em.can('create', 'RFQ')).toBe(true)
     expect(em.can('create', 'Quotation')).toBe(true)
-    expect(em.can('create', 'Product')).toBe(false)
-    expect(em.can('create', 'Category')).toBe(false)
+    // F3 granted the catalogue to EXPORTER deliberately; the boundary this test
+    // guards is that nothing in the audit work moved it. Delete and restore
+    // stayed behind, which is the part worth pinning from here.
+    expect(em.can('create', 'Product')).toBe(true)
+    expect(em.can('create', 'Category')).toBe(true)
+    expect(em.can('delete', 'Product')).toBe(false)
+    expect(em.can('manage', 'Product')).toBe(false)
     expect(em.can('read', 'SupplierProfile')).toBe(true)
     expect(em.can('manage', 'User')).toBe(false)
     expect(buildAbilityFor(['READ_ONLY']).can('manage', 'User')).toBe(false)

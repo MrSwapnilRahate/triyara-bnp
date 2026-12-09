@@ -121,24 +121,81 @@ describe('product service', () => {
     expect(sink.map((e) => e.type)).toContain('product.created')
   })
 
-  it('refuses a write from a non-admin but allows the read', async () => {
+  const newProduct = {
+    sku: 'X',
+    name: 'X',
+    categoryId: 'cat1',
+    status: 'DRAFT' as const,
+    isActive: true,
+  }
+
+  it('refuses a write from a role without the catalogue, but allows the read', async () => {
     const svc = createProductService({ repo: fakeProductRepo(), events: fakeEvents() })
 
-    await expect(
-      svc.create(ctxFor(['EXPORTER']), {
-        sku: 'X',
-        name: 'X',
-        categoryId: 'cat1',
-        status: 'DRAFT',
-        isActive: true,
-      }),
-    ).rejects.toThrow(/not permitted/i)
+    // EXPORTER was here until F3. VERIFIER and READ_ONLY hold `read all` and
+    // no catalogue write of any kind, so they are what this now asserts.
+    for (const role of ['VERIFIER', 'READ_ONLY'] as const) {
+      await expect(svc.create(ctxFor([role]), newProduct), role).rejects.toThrow(/not permitted/i)
+    }
 
     // Reading reference data is allowed for every role.
     await expect(svc.list(ctxFor(['READ_ONLY']), { limit: 25 })).resolves.toEqual({
       items: [],
       nextCursor: null,
     })
+  })
+
+  /**
+   * F3, at the service boundary.
+   *
+   * The ability tests prove what the matrix says; these prove the services
+   * actually consult it, and - the part that matters - that the `update` grant
+   * does not reach `remove` or `restore`. Those two moved to `delete` and
+   * `manage` respectively, so an exporter is refused by both.
+   */
+  it('lets an EXPORTER create and update a product', async () => {
+    const svc = createProductService({ repo: fakeProductRepo(), events: fakeEvents() })
+
+    await expect(svc.create(ctxFor(['EXPORTER']), newProduct)).resolves.toBeDefined()
+    await expect(
+      svc.update(ctxFor(['EXPORTER']), 'p1', 1, { name: 'Renamed' }),
+    ).resolves.toBeDefined()
+  })
+
+  it('refuses an EXPORTER both delete and restore of a product', async () => {
+    const svc = createProductService({ repo: fakeProductRepo(), events: fakeEvents() })
+
+    await expect(svc.remove(ctxFor(['EXPORTER']), 'p1', 1)).rejects.toThrow(/not permitted/i)
+    await expect(svc.restore(ctxFor(['EXPORTER']), 'p1', 1)).rejects.toThrow(/not permitted/i)
+  })
+
+  it('still lets an ADMIN delete and restore a product', async () => {
+    const svc = createProductService({ repo: fakeProductRepo(), events: fakeEvents() })
+
+    await expect(svc.remove(ctxFor(['ADMIN']), 'p1', 1)).resolves.toBeDefined()
+    await expect(svc.restore(ctxFor(['ADMIN']), 'p1', 1)).resolves.toBeDefined()
+  })
+
+  it('carries actor, organization and request id into an EXPORTER mutation', async () => {
+    // Tenant isolation and the audit trail come from this context, not from the
+    // ability, so widening the grant must not change what reaches the repo.
+    let seen: { actorId?: string; organizationId?: string; requestId?: string } = {}
+    const svc = createProductService({
+      repo: fakeProductRepo({
+        create: async (ctx) => {
+          seen = ctx
+          return makeProduct()
+        },
+      }),
+      events: fakeEvents(),
+    })
+
+    const ctx = ctxFor(['EXPORTER'])
+    await svc.create(ctx, newProduct)
+
+    expect(seen.actorId).toBe(ctx.user.id)
+    expect(seen.organizationId).toBe(ctx.organizationId)
+    expect(seen.requestId).toBe(ctx.requestId)
   })
 
   it('rejects a duplicate SKU', async () => {

@@ -92,8 +92,9 @@ export function useUpdateProduct(id: string) {
 }
 
 /**
- * Undoes a soft delete. `update Product` - ADMIN only, since the catalogue is
- * readable by every role but writable by ADMIN alone.
+ * Undoes a soft delete. `manage Product` - ADMIN only. An exporter holds
+ * create/update on the catalogue since F3, so undelete is guarded by the
+ * stricter ability rather than riding along with the edit permission.
  */
 export function useRestoreProduct() {
   const queryClient = useQueryClient()

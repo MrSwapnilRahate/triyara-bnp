@@ -199,7 +199,8 @@ function CategoryRestore({ node }: { node: CategoryNode }) {
   const restore = useRestoreCategory()
   return (
     <RestoreAction
-      action="update"
+      // `manage`, matching the service - see the note in product-list.tsx.
+      action="manage"
       subject="Category"
       label={node.name}
       noun="category"

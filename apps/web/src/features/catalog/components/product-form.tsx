@@ -104,8 +104,8 @@ export function ProductForm({ product, version }: ProductFormProps) {
 
   // The list hides the links that lead here, but both routes that render this
   // form - /catalog/products/new and /[id]/edit - are still reachable by URL,
-  // bookmark or back button. Without this an exporter could fill the whole form
-  // in and discover only on Save that the catalogue is ADMIN-write.
+  // bookmark or back button. Without this a reader could fill the whole form
+  // in and discover only on Save that they cannot write the catalogue.
   //
   // Advisory, exactly like every other ability check on the client: the API is
   // still the authority and still 403s. This only stops the screen offering
@@ -121,8 +121,8 @@ export function ProductForm({ product, version }: ProductFormProps) {
           <EmptyState
             variant="error"
             icon={<ShieldAlert />}
-            title="Only administrators can change the catalog"
-            description="Products are master data that every RFQ and quotation line references, so creating and editing them is reserved to ADMIN. You can still open any product to read it."
+            title="You cannot change the catalog"
+            description="Products are master data that every RFQ and quotation line references, so creating and editing them is reserved to administrators and export managers. You can still open any product to read it."
             action={
               <Button asChild variant="secondary">
                 <Link href="/catalog/products">Back to products</Link>
