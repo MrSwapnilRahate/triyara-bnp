@@ -84,17 +84,19 @@ describe('the variables the app cannot run without', () => {
     // without this check the first symptom is a query failing at runtime.
     //
     // An ABSENT variable trips zod's own required check, not the `.min(1)`
-    // message - so the report reads {"DATABASE_URL":["Required"]}. The variable
-    // is named either way, which is the part that matters when a boot fails.
+    // message - so the report reads
+    // {"DATABASE_URL":["Invalid input: expected string, received undefined"]}.
+    // zod 3 worded that one "Required". The variable is named either way, which
+    // is the part that matters when a boot fails.
     await expect(loadEnv({ DATABASE_URL: undefined })).rejects.toThrow(
-      /Invalid environment variables.*DATABASE_URL.*Required/s,
+      /Invalid environment variables.*DATABASE_URL.*expected string, received undefined/s,
     )
   })
 
   it('refuses a missing AUTH_SECRET, and names it', async () => {
     // Auth.js reads this implicitly; it appears nowhere in apps/web/src/auth.
     await expect(loadEnv({ AUTH_SECRET: undefined })).rejects.toThrow(
-      /Invalid environment variables.*AUTH_SECRET.*Required/s,
+      /Invalid environment variables.*AUTH_SECRET.*expected string, received undefined/s,
     )
   })
 
@@ -132,8 +134,20 @@ describe('an invalid value is refused at load', () => {
   it('names the offending variable and what it expected', async () => {
     // The message is the whole value of failing fast: a boot that stops without
     // saying which variable is wrong costs more than one that never checked.
+    //
+    // zod 4 words this "Invalid option: expected one of ..." where zod 3 said
+    // "Expected ..., received 'staging'". Both halves this test is named for
+    // survive - the variable and the permitted set - but the REJECTED value no
+    // longer appears for an enum, so an operator who typo'd it reads what was
+    // allowed without being shown what they actually set. Asserted as zod 4
+    // words it rather than reconstructed, because the wording is zod's to own.
+    //
+    // The `\\"` pairs are not a typo: createEnv puts the field errors through
+    // JSON.stringify, so each quote zod wrote arrives in the message as an
+    // escaped one. Matching the permitted set exactly rather than loosely keeps
+    // this a real assertion about the message an operator reads.
     await expect(loadEnv({ NODE_ENV: 'staging', LOG_LEVEL: 'info' })).rejects.toThrow(
-      /NODE_ENV.*Expected 'development' \| 'test' \| 'production', received 'staging'/s,
+      /NODE_ENV.*expected one of \\"development\\"\|\\"test\\"\|\\"production\\"/s,
     )
   })
 })
