@@ -318,6 +318,32 @@ export const categoryRepository = {
       })
       if (!before) throw new NotFoundError('Deleted category not found.')
 
+      // A child cannot come back before its parent does.
+      //
+      // `delete` already refuses to remove a category that still has live
+      // children, so a parent can only be deleted after its children are. But
+      // restore used to check nothing except that this row was deleted, so
+      // restoring the child alone produced a live category whose parent was
+      // still soft-deleted - a node hanging off the tree, counted as a root by
+      // `buildCategoryTree` while its `path` and `depth` still claimed the old
+      // nesting. Renaming it then failed, because recomputing a path means
+      // re-resolving a parent that no longer resolves.
+      //
+      // Org-scoped like every other read here: a parent in another tenant must
+      // not satisfy this check, and must not be distinguishable from a deleted
+      // one either.
+      if (before.parentId) {
+        const parent = await tx.category.findFirst({
+          where: { id: before.parentId, organizationId: ctx.organizationId, deletedAt: null },
+          select: { id: true },
+        })
+        // Conflict, not NotFound: the category being restored exists and the
+        // caller may restore it - just not yet, and not on its own. 409 is the
+        // same answer `delete` gives for the mirror-image constraint, and the
+        // message says which action unblocks this one.
+        if (!parent) throw new ConflictError('Restore the parent category first.')
+      }
+
       const updated = await tx.category.updateMany({
         where: { id, organizationId: ctx.organizationId, version: expectedVersion },
         data: { deletedAt: null, version: { increment: 1 } },

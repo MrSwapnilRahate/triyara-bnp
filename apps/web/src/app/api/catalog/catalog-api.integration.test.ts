@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { buildAbilityFor, type Role } from '@triyara/auth'
 import { prisma } from '@triyara/db'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Full-stack API integration: route handler -> service -> repository -> real
 // PostgreSQL. Only the auth context is mocked; nothing else is stubbed, so this
@@ -39,6 +39,7 @@ const {
   DELETE: deleteProduct,
 } = await import('./products/[id]/route')
 const { POST: restoreProduct } = await import('./products/[id]/restore/route')
+const { POST: restoreCategory } = await import('./categories/[id]/restore/route')
 const { GET: listSpecifications } = await import('./specifications/route')
 const { GET: listTags } = await import('./tags/route')
 
@@ -791,6 +792,176 @@ describe.skipIf(!process.env.DATABASE_URL)('catalog API (integration, real Postg
         }),
       )
       expect(second.status).toBe(409)
+    })
+  })
+
+  describe('category hierarchy integrity on restore', () => {
+    // Earlier cases in this file reassign `authState.roles` to exercise EXPORTER
+    // and leave it there. Delete and restore are both ADMIN-only, so state the
+    // role rather than inherit whatever ran last.
+    beforeEach(() => {
+      authState.roles = ['ADMIN']
+    })
+
+    /** Creates a category and returns it. */
+    const mkCategory = async (name: string, parentId?: string) =>
+      (
+        await body(
+          await createCategory(
+            req('/api/catalog/categories', {
+              method: 'POST',
+              body: JSON.stringify({ name, ...(parentId ? { parentId } : {}) }),
+            }),
+          ),
+        )
+      ).data as unknown as { id: string; version: number; parentId: string | null }
+
+    const del = (id: string, version: number) =>
+      deleteCategory(
+        req(`/api/catalog/categories/${id}`, {
+          method: 'DELETE',
+          headers: { 'If-Match': `W/"v${version}"` },
+        }),
+        params(id),
+      )
+
+    const restore = (id: string, version: number) =>
+      restoreCategory(
+        req(`/api/catalog/categories/${id}/restore`, {
+          method: 'POST',
+          headers: { 'If-Match': `W/"v${version}"` },
+        }),
+        params(id),
+      )
+
+    /**
+     * Builds the state the bug produced: a child and its parent both deleted.
+     *
+     * `delete` refuses a category that still has live children, so the child has
+     * to go first - which is exactly why the child could then be restored on its
+     * own and left hanging off a deleted parent.
+     */
+    async function deletedPair() {
+      const parent = await mkCategory(`Restore Parent ${uniq()}`)
+      const child = await mkCategory(`Restore Child ${uniq()}`, parent.id)
+      expect((await del(child.id, 1)).status).toBe(200)
+      expect((await del(parent.id, 1)).status, 'parent deletes once no live child remains').toBe(
+        200,
+      )
+      return { parent, child }
+    }
+
+    it('refuses to restore a child while its parent is still deleted', async () => {
+      const { child } = await deletedPair()
+
+      const res = await restore(child.id, 2)
+      const payload = await body(res)
+
+      // 409, not 404: the category exists and may be restored - just not yet,
+      // and not on its own. Same answer `delete` gives for the mirror rule.
+      expect(res.status).toBe(409)
+      expect(payload.errors).toEqual([
+        { code: 'CONFLICT', message: 'Restore the parent category first.' },
+      ])
+
+      // And it really is still deleted - the refusal is not cosmetic.
+      const row = await prisma.category.findUniqueOrThrow({ where: { id: child.id } })
+      expect(row.deletedAt).not.toBeNull()
+    })
+
+    it('is a gate and not a wall: parent first, then the child', async () => {
+      const { parent, child } = await deletedPair()
+
+      expect((await restore(parent.id, 2)).status, 'a root parent restores freely').toBe(200)
+      const res = await restore(child.id, 2)
+      expect(res.status, 'and now the child does too').toBe(200)
+
+      const after = (await body(res)).data as unknown as { parentId: string; deletedAt: null }
+      expect(after.parentId, 'still under the same parent').toBe(parent.id)
+      expect(after.deletedAt).toBeNull()
+    })
+
+    it('does not accept a live parent from another organization', async () => {
+      const { parent, child } = await deletedPair()
+
+      // A same-id parent cannot be forged across tenants, so assert the check is
+      // org-scoped the only way that is meaningful: another org's live category
+      // must not unblock this restore, and the answer must not reveal it either.
+      const other = await prisma.organization.create({
+        data: { name: `Other ${uniq()}`, slug: `other-${uniq()}` },
+      })
+      await prisma.category.create({
+        data: {
+          organizationId: other.id,
+          name: 'Decoy',
+          slug: `decoy-${uniq()}`,
+          path: '/decoy',
+          depth: 0,
+        },
+      })
+
+      const res = await restore(child.id, 2)
+      expect(res.status).toBe(409)
+      const payload = await body(res)
+      expect(payload.errors).toEqual([
+        { code: 'CONFLICT', message: 'Restore the parent category first.' },
+      ])
+      expect(parent.id).toBeTruthy()
+    })
+
+    it('writes one audit row for a refused restore: none', async () => {
+      const { child } = await deletedPair()
+      const before = await prisma.auditLog.count({
+        where: { entityType: 'Category', entityId: child.id, action: 'category.restored' },
+      })
+
+      expect((await restore(child.id, 2)).status).toBe(409)
+
+      const after = await prisma.auditLog.count({
+        where: { entityType: 'Category', entityId: child.id, action: 'category.restored' },
+      })
+      // The guard sits inside the transaction, so a refusal must leave no audit
+      // trail claiming the restore happened.
+      expect(after).toBe(before)
+    })
+
+    /**
+     * The API contract the form now relies on.
+     *
+     * `reparenting` is `data.parentId !== undefined`, so a patch that omits the
+     * field does not re-resolve the parent. That is what lets a row already in
+     * the broken state - a live child under a deleted parent, which existed
+     * before the guard above - still be renamed.
+     */
+    it('renames a category under a deleted parent only when parentId is omitted', async () => {
+      const { parent, child } = await deletedPair()
+      // Reproduce a legacy row: restore the child directly, bypassing the guard
+      // that now prevents this state from being created through the API.
+      await prisma.category.update({ where: { id: child.id }, data: { deletedAt: null } })
+      const live = await prisma.category.findUniqueOrThrow({ where: { id: child.id } })
+
+      const withParent = await patchCategory(
+        req(`/api/catalog/categories/${child.id}`, {
+          method: 'PATCH',
+          headers: { 'If-Match': `W/"v${live.version}"` },
+          body: JSON.stringify({ name: 'Renamed the old way', parentId: parent.id }),
+        }),
+        params(child.id),
+      )
+      expect(withParent.status, 'sending parentId still asks for a move, and is refused').toBe(404)
+
+      const omitted = await patchCategory(
+        req(`/api/catalog/categories/${child.id}`, {
+          method: 'PATCH',
+          headers: { 'If-Match': `W/"v${live.version}"` },
+          body: JSON.stringify({ name: 'Renamed the new way' }),
+        }),
+        params(child.id),
+      )
+      expect(omitted.status, 'omitting it is a rename, and succeeds').toBe(200)
+      const after = (await body(omitted)).data as unknown as { name: string; parentId: string }
+      expect(after.name).toBe('Renamed the new way')
+      expect(after.parentId, 'and the parent is untouched').toBe(parent.id)
     })
   })
 })

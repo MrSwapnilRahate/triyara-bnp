@@ -17,7 +17,11 @@ import {
   Textarea,
   useToast,
 } from '@triyara/ui'
-import { type CreateCategoryDto, createCategorySchema } from '@triyara/validation'
+import {
+  type CreateCategoryDto,
+  createCategorySchema,
+  type UpdateCategoryDto,
+} from '@triyara/validation'
 import { ShieldAlert } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -152,14 +156,26 @@ export function CategoryForm({ category, version }: CategoryFormProps) {
   async function onSubmit(values: CreateCategoryDto) {
     try {
       if (isEdit && category) {
+        // `parentId` goes only when the user actually moved the category.
+        //
+        // The repository decides what to re-validate from the SHAPE of the
+        // patch: `reparenting` is `data.parentId !== undefined`. Sending the
+        // field unconditionally therefore declared a move on every save, so a
+        // name-only edit was re-resolving the existing parent - and a category
+        // whose parent has since been soft-deleted could not be renamed at all.
+        // It failed with `Parent category not found.`, which is a truthful
+        // answer to a move request and a baffling one to a rename.
+        //
+        // Omitted, the field means "leave the parent alone"; explicit `null` is
+        // how the contract says "detach this to the root". Both still work: an
+        // intentional clear is a real change and is sent as null.
+        const nextParentId = values.parentId ?? null
+        const dto: UpdateCategoryDto = { ...values }
+        if (nextParentId === (category.parentId ?? null)) delete dto.parentId
+        else dto.parentId = nextParentId
+
         await update.mutateAsync({
-          dto: {
-            ...values,
-            // `undefined` means "leave the parent alone" to a PATCH, so clearing
-            // the field would silently keep the old parent. Explicit null is how
-            // the contract says "detach this to the root".
-            parentId: values.parentId ?? null,
-          },
+          dto,
           // `loadedVersion`, not the current prop - see the note above.
           version: loadedVersion ?? category.version,
         })
@@ -182,6 +198,20 @@ export function CategoryForm({ category, version }: CategoryFormProps) {
           })
         }
         if (error.fieldErrors.length > 0) return
+
+        // A rejected parent carries no `field`, so without this it surfaced as
+        // an unattached banner reading "Parent category not found." - which
+        // names no field the user can see and reads like the category they are
+        // editing has vanished. It belongs on the control that caused it, in
+        // words that say what to do: the parent is gone, pick another.
+        if (error.status === 404 && /parent/i.test(error.message)) {
+          setError('parentId', {
+            type: 'server',
+            message:
+              'That parent category no longer exists. Choose another, or clear this to move it to the top level.',
+          })
+          return
+        }
       }
       const described = describeApiError(error)
       toast.error(described.title, {

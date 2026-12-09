@@ -243,3 +243,99 @@ describe('CategoryForm', () => {
     })
   })
 })
+
+/**
+ * `parentId` is sent only when the parent actually changed.
+ *
+ * The repository decides what to re-validate from the SHAPE of the patch:
+ * `reparenting` is `data.parentId !== undefined`. Sending the field on every
+ * save declared a move each time, so a name-only edit re-resolved the existing
+ * parent - and a category whose parent had since been soft-deleted could not be
+ * renamed at all. It failed with `Parent category not found.`, a truthful answer
+ * to a move request and a baffling one to a rename.
+ */
+describe('CategoryForm · parentId is sent only when it changed', () => {
+  /** Ground, whose parent is Spices. */
+  const CHILD = GROUND
+
+  function patchSpy() {
+    const seen: { body: Record<string, unknown> | null } = { body: null }
+    server.use(
+      http.get('/api/catalog/categories', () => HttpResponse.json(ok([SPICES, GROUND, TURMERIC]))),
+      http.patch('/api/catalog/categories/c2', async ({ request }) => {
+        seen.body = (await request.json()) as Record<string, unknown>
+        return detail({ ...CHILD, version: 4 }, 4)
+      }),
+    )
+    return seen
+  }
+
+  it('omits parentId on a name-only edit, so the API is not asked for a move', async () => {
+    const seen = patchSpy()
+    renderWithProviders(<CategoryForm category={CHILD} version={3} />)
+    await screen.findByLabelText(/^name/i)
+
+    await userEvent.type(screen.getByLabelText(/^name/i), ' Fine')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() => expect(seen.body).not.toBeNull())
+    expect(seen.body!.name).toBe('Ground Fine')
+    // The whole point: absent, not null. Null would mean "detach to root".
+    expect('parentId' in seen.body!).toBe(false)
+  })
+
+  it('still sends parentId when the user picks a different parent', async () => {
+    const seen = patchSpy()
+    renderWithProviders(<CategoryForm category={TURMERIC} version={3} />)
+    await screen.findByLabelText(/^name/i)
+
+    server.use(
+      http.patch('/api/catalog/categories/c3', async ({ request }) => {
+        seen.body = (await request.json()) as Record<string, unknown>
+        return detail({ ...TURMERIC, version: 4 }, 4)
+      }),
+    )
+
+    await userEvent.click(screen.getByLabelText(/^Parent/))
+    // Each option reads as label + hint, so a loose /spices/ would also match
+    // Ground's hint (/spices/ground). Anchor on the label instead.
+    await userEvent.click(await screen.findByRole('option', { name: /^Spices/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() => expect(seen.body).not.toBeNull())
+    expect(seen.body!.parentId).toBe('c1')
+  })
+
+  it('names the parent field when the API rejects the parent, instead of an orphan banner', async () => {
+    server.use(
+      http.get('/api/catalog/categories', () => HttpResponse.json(ok([SPICES, GROUND, TURMERIC]))),
+      http.patch('/api/catalog/categories/c3', () =>
+        HttpResponse.json(
+          {
+            success: false,
+            data: null,
+            meta: { ts: '' },
+            errors: [{ code: 'NOT_FOUND', message: 'Parent category not found.' }],
+          },
+          { status: 404 },
+        ),
+      ),
+    )
+
+    renderWithProviders(<CategoryForm category={TURMERIC} version={3} />)
+    await screen.findByLabelText(/^name/i)
+
+    await userEvent.click(screen.getByLabelText(/^Parent/))
+    // Each option reads as label + hint, so a loose /spices/ would also match
+    // Ground's hint (/spices/ground). Anchor on the label instead.
+    await userEvent.click(await screen.findByRole('option', { name: /^Spices/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    // Matched in more than one place on purpose: the Field renders it under the
+    // control, and the form's error summary announces it. Both are wanted - what
+    // matters is that it is attached to `parentId` and not an orphan banner.
+    const shown = await screen.findAllByText(/that parent category no longer exists/i)
+    expect(shown.length).toBeGreaterThan(0)
+    expect(screen.getByLabelText(/^Parent/)).toHaveAttribute('aria-invalid', 'true')
+  })
+})
