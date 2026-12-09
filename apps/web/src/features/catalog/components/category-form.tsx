@@ -21,6 +21,7 @@ import { type CreateCategoryDto, createCategorySchema } from '@triyara/validatio
 import { ShieldAlert } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import type { z } from 'zod'
 
@@ -88,6 +89,25 @@ export function CategoryForm({ category, version }: CategoryFormProps) {
     },
   })
 
+  /**
+   * The version these values came from, frozen with them.
+   *
+   * `STALE_TIME.detail` is 0, so the edit page refetches on every mount - and
+   * React Query hands back the cached record first, with `isPending` already
+   * false. The page therefore mounts this form from the stale snapshot and
+   * re-renders with the fresh one a moment later. `defaultValues` is read once,
+   * so the fields keep the stale values while the `version` prop advances.
+   *
+   * Sending that pair would be a silent lost update: an If-Match the server
+   * accepts, carrying field values from before somebody else's edit. Freezing
+   * the version alongside the values keeps them one snapshot, so the mismatch
+   * produces the 412 the design intends - "this record changed while you were
+   * editing", which `describeApiError` already maps - instead of overwriting
+   * the newer row. Optimistic concurrency does the work; this just stops the
+   * form handing it a version its values never matched.
+   */
+  const [loadedVersion] = useState(() => version ?? category?.version)
+
   const {
     register,
     handleSubmit,
@@ -140,7 +160,8 @@ export function CategoryForm({ category, version }: CategoryFormProps) {
             // the contract says "detach this to the root".
             parentId: values.parentId ?? null,
           },
-          version: version ?? category.version,
+          // `loadedVersion`, not the current prop - see the note above.
+          version: loadedVersion ?? category.version,
         })
         toast.success('Category saved')
       } else {

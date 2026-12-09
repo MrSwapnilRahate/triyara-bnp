@@ -1,7 +1,8 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
-import { http, HttpResponse, ok, server } from '@/test/msw'
+import { detail, http, HttpResponse, ok, server } from '@/test/msw'
 import { renderWithProviders } from '@/test/render'
 
 import type { Category } from '../../types'
@@ -161,6 +162,84 @@ describe('CategoryForm', () => {
       const html = container.innerHTML
       expect(html).not.toContain('/spices/ground/turmeric')
       expect(html).not.toContain('/spices/ground')
+    })
+  })
+  /**
+   * Optimistic concurrency, against the refetch that used to defeat it.
+   *
+   * `STALE_TIME.detail` is 0, so the edit page refetches on every mount and
+   * React Query serves the cached record first with `isPending` already false.
+   * The form is therefore mounted from the stale snapshot and re-rendered with
+   * the fresh one - which `rerender` below is doing literally.
+   *
+   * `defaultValues` is read once, so the fields stay stale. Before the fix the
+   * `version` prop was read at submit time, so the request paired stale values
+   * with the CURRENT version: an If-Match the server accepts, overwriting
+   * somebody else's edit with no 412 and no warning.
+   */
+  describe('the version it writes back with', () => {
+    it('sends the version its values came from, not one a refetch advanced to', async () => {
+      let sentIfMatch: string | null = null
+      let sentName: string | undefined
+
+      server.use(
+        ...handlers(),
+        http.patch('/api/catalog/categories/c1', async ({ request }) => {
+          sentIfMatch = request.headers.get('if-match')
+          sentName = ((await request.json()) as { name?: string }).name
+          return detail({ ...SPICES, version: 4 }, 4)
+        }),
+      )
+
+      const view = renderWithProviders(<CategoryForm category={SPICES} version={3} />, {
+        roles: ['ADMIN'],
+      })
+      await screen.findByRole('heading', { name: 'Edit category' })
+
+      // Somebody else renamed it and bumped it to v4; the refetch lands and the
+      // page hands this form the newer record.
+      view.rerender(
+        <CategoryForm
+          category={{ ...SPICES, name: 'Renamed by someone else', version: 4 }}
+          version={4}
+        />,
+      )
+
+      // The staleness is real, not hypothetical: the field still holds the value
+      // this form was mounted with, which is the whole reason the version it
+      // writes back with matters.
+      expect(screen.getByLabelText(/^Name/)).toHaveValue('Spices')
+
+      await userEvent.type(screen.getByLabelText(/^Name/), ' and herbs')
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+      await waitFor(() => expect(sentIfMatch).not.toBeNull())
+
+      // v3 - what the values belong to. The server compares this against the
+      // stored v4 and returns 412, which `describeApiError` surfaces as "this
+      // record changed while you were editing". That is the intended outcome:
+      // the edit is refused rather than silently winning.
+      expect(sentIfMatch).toBe('W/"v3"')
+      expect(sentName).toBe('Spices and herbs')
+    })
+
+    it('still sends the current version on an ordinary edit, with no refetch', async () => {
+      let sentIfMatch: string | null = null
+      server.use(
+        ...handlers(),
+        http.patch('/api/catalog/categories/c1', async ({ request }) => {
+          sentIfMatch = request.headers.get('if-match')
+          return detail({ ...SPICES, version: 4 }, 4)
+        }),
+      )
+
+      renderWithProviders(<CategoryForm category={SPICES} version={3} />, { roles: ['ADMIN'] })
+      await screen.findByRole('heading', { name: 'Edit category' })
+
+      await userEvent.type(screen.getByLabelText(/^Name/), ' extra')
+      await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+      await waitFor(() => expect(sentIfMatch).toBe('W/"v3"'))
     })
   })
 })

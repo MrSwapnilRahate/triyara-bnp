@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { http, HttpResponse, ok, server } from '@/test/msw'
@@ -157,6 +157,97 @@ describe('CategoryTree', () => {
       await screen.findByRole('tree')
       expect(screen.queryByRole('link', { name: 'Edit Spices' })).toBeNull()
       expect(screen.getByRole('button', { name: /restore/i })).toBeInTheDocument()
+    })
+  })
+  /**
+   * The cursor the list hook used to throw away.
+   *
+   * 100 is the API's hard cap on a page. The hook asked for exactly that,
+   * computed `nextCursor` and returned it to nobody - so category 101 onward
+   * simply did not exist as far as any screen was concerned.
+   *
+   * The tree is where that is worst: it assembles a hierarchy from a flat list,
+   * and `buildCategoryTree` treats a node whose parent is absent as a root. A
+   * truncated page does not just hide the tail, it silently redraws the shape of
+   * everything whose parent fell past the cap. The same list feeds the category
+   * form's parent picker, where an unfetched category cannot be chosen at all.
+   */
+  describe('pagination', () => {
+    it('follows the cursor instead of stopping at the first page', async () => {
+      // 100 roots, filling the page exactly, plus a cursor. Then one more
+      // category that only a second request can reach.
+      const page1 = Array.from({ length: 100 }, (_, i) => ({
+        ...SPICES,
+        id: `p1-${i}`,
+        name: `Bulk ${i}`,
+        slug: `bulk-${i}`,
+        path: `/bulk-${i}`,
+      }))
+      const page2 = [
+        { ...SPICES, id: 'p2-0', name: 'Zebra Mussels', slug: 'zebra', path: '/zebra' },
+      ]
+
+      const seen: Array<string | null> = []
+      server.use(
+        http.get('/api/catalog/categories', ({ request }) => {
+          const cursor = new URL(request.url).searchParams.get('cursor')
+          seen.push(cursor)
+          return cursor
+            ? HttpResponse.json(ok(page2, { nextCursor: null, limit: 100 }))
+            : HttpResponse.json(ok(page1, { nextCursor: 'cursor-to-page-2', limit: 100 }))
+        }),
+      )
+
+      renderWithProviders(<CategoryTree />, { roles: ['ADMIN'] })
+      await screen.findByRole('tree')
+
+      // Reached only by following the cursor. Before the fix this was never
+      // requested and never rendered.
+      expect(await screen.findByText('Zebra Mussels')).toBeInTheDocument()
+      expect(screen.getByText('Bulk 0')).toBeInTheDocument()
+
+      // Two requests, the second carrying the cursor the first handed back.
+      expect(seen).toEqual([null, 'cursor-to-page-2'])
+    })
+
+    it('stops after a single request when there is no cursor', async () => {
+      let requests = 0
+      server.use(
+        http.get('/api/catalog/categories', () => {
+          requests++
+          return HttpResponse.json(ok([SPICES], { nextCursor: null, limit: 100 }))
+        }),
+      )
+
+      renderWithProviders(<CategoryTree />, { roles: ['ADMIN'] })
+      await screen.findByRole('tree')
+      await screen.findByText('Spices')
+
+      expect(requests).toBe(1)
+    })
+
+    // A cursor that never resolves must not hang the screen. The walk is bounded,
+    // so it terminates and reports the list as incomplete rather than spinning.
+    it('gives up on a cursor that never ends, rather than looping forever', async () => {
+      let requests = 0
+      server.use(
+        http.get('/api/catalog/categories', () => {
+          requests++
+          return HttpResponse.json(
+            ok([{ ...SPICES, id: `loop-${requests}`, slug: `loop-${requests}` }], {
+              nextCursor: 'always-another',
+              limit: 100,
+            }),
+          )
+        }),
+      )
+
+      renderWithProviders(<CategoryTree />, { roles: ['ADMIN'] })
+      await screen.findByRole('tree')
+
+      // Bounded at 100 pages, so it finishes instead of never resolving.
+      await waitFor(() => expect(requests).toBe(100))
+      expect(screen.getByRole('tree')).toBeInTheDocument()
     })
   })
 })

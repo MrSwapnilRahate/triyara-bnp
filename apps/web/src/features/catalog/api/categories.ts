@@ -22,6 +22,12 @@ import { catalogKeys } from './keys'
  */
 const BASE = '/api/catalog/categories'
 
+/** The API's own ceiling on `limit`; asking for more is rejected. */
+const CATEGORY_PAGE_SIZE = 100
+
+/** Safety bound on the cursor walk below, not a product limit. */
+const MAX_CATEGORY_PAGES = 100
+
 /**
  * Cached for 30 minutes (§17). Categories change rarely and are read by nearly
  * every screen - refetching the list per product page would be pure waste.
@@ -30,11 +36,40 @@ export function useCategories(query: Partial<ListCategoriesQuery> = {}) {
   return useQuery({
     queryKey: catalogKeys.categoryList(query),
     queryFn: async ({ signal }) => {
-      // The tree needs every category, not a page of them; 100 is the API cap.
-      const result = await api.get<Category[]>(`${BASE}${queryString({ limit: 100, ...query })}`, {
-        signal,
-      })
-      return { items: result.data ?? [], nextCursor: result.meta.pagination?.nextCursor ?? null }
+      // Every category, by following the cursor - not the first page of them.
+      //
+      // 100 is the API's hard cap on a page, and the old code requested that
+      // and stopped, discarding `nextCursor` without reading it. Both consumers
+      // need the whole set rather than a page: the tree assembles a hierarchy,
+      // and a node whose parent is missing is promoted to a root, so a truncated
+      // list silently redraws the shape of the catalogue. The form's parent
+      // picker has the same need - a category it never fetched cannot be chosen
+      // as a parent, and an existing one outside the page renders as the
+      // placeholder.
+      const items: Category[] = []
+      let cursor: string | undefined
+
+      // Bounded rather than `while (cursor)`: an API that returned a cursor
+      // pointing at itself would otherwise hang the screen with no way out.
+      // 10,000 categories is far past anything this UI can usefully render, so
+      // reaching the bound means something is wrong upstream, not that a real
+      // catalogue got truncated.
+      for (let page = 0; page < MAX_CATEGORY_PAGES; page++) {
+        const result = await api.get<Category[]>(
+          `${BASE}${queryString({ limit: CATEGORY_PAGE_SIZE, ...query, ...(cursor ? { cursor } : {}) })}`,
+          { signal },
+        )
+        items.push(...(result.data ?? []))
+
+        const next = result.meta.pagination?.nextCursor
+        if (!next) return { items, nextCursor: null }
+        cursor = next
+      }
+
+      // Exhausted the bound with a cursor still outstanding. Returning it is
+      // honest - the list is incomplete and says so - where `null` would claim
+      // completeness this cannot vouch for.
+      return { items, nextCursor: cursor ?? null }
     },
     staleTime: STALE_TIME.reference,
   })
