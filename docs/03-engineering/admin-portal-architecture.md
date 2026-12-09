@@ -364,7 +364,8 @@ re-granted `EXPORTER` explicitly to keep its answer the same.
 | `RFQ`, `Quotation` create/update                   | ✔     | ✔        | —        | —         | —              |
 | `Supplier` create/update                           | ✔     | ✔        | —        | —         | —              |
 | `QuoteRequest` update _(no role may create)_       | ✔     | ✔        | —        | —         | —              |
-| **`Product`, `Category` create/update**            | ✔     | **—**    | —        | —         | —              |
+| **`Product`, `Category` create/update**            | ✔     | **✔**    | —        | —         | —              |
+| **`Product`, `Category` manage** _(restore)_       | ✔     | **—**    | —        | —         | —              |
 | **`AuditLog` (manage, not read)**                  | ✔     | **—**    | —        | —         | —              |
 | **`delete` (any subject)**                         | ✔     | **—**    | —        | —         | —              |
 | `User`, `Organization` manage                      | ✔     | —        | —        | —         | —              |
@@ -373,7 +374,13 @@ re-granted `EXPORTER` explicitly to keep its answer the same.
 included — see the managed-B2B rule above. Buyer portal reads are authorized by record
 ownership in `buyer-portal.service.ts`, not by any ability here.
 
-Two subjects are worth singling out. `AuditLog` stays at `manage` rather than `read`
+The catalogue needs two rows rather than one. `restore` in both catalogue services asserts
+`manage`, not the `update` it used to and that six other domains still do, so an exporter may
+create and edit a product but cannot bring back one an administrator deleted — restore also
+writes `isActive: true`, which would otherwise re-enable a product that had been deliberately
+switched off (F3).
+
+Two more subjects are worth singling out. `AuditLog` stays at `manage` rather than `read`
 deliberately: every internal role holds `read all`, so a `read AuditLog` rule would hand both
 trails to EXPORTER, VERIFIER and READ_ONLY, and the trail carries before/after payloads for
 every entity in the tenant. `QuoteRequest` has no `create` for any role, because the only way
