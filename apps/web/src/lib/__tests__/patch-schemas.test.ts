@@ -102,10 +102,10 @@ describe('creating still applies the defaults', () => {
     // defaults to strip it is the same schema either way. Asserted so that a
     // default added to either one is caught here rather than in production.
     for (const schema of [supplierCertificationSchema, supplierDocumentSchema]) {
-      const shape = Object.keys(schema.shape)
-      const defaulted = shape.filter(
-        (key) => 'def' in schema.shape[key]! && schema.shape[key]!.def.type === 'default',
-      )
+      // Narrowed to a record up front: the two shapes differ, so indexing the
+      // union of them by a string key is not something the compiler can check.
+      const shape: Record<string, { def?: { type?: string } }> = schema.shape
+      const defaulted = Object.keys(shape).filter((key) => shape[key]?.def?.type === 'default')
       expect(defaulted).toEqual([])
     }
   })
