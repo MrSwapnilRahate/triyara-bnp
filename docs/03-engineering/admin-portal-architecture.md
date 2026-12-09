@@ -1,29 +1,99 @@
 # Admin Portal — Frontend Architecture
 
-**TRY-BNP-PORTAL-01** · Design only. No implementation.
+**TRY-BNP-PORTAL-01** · Architecture baseline.
 Target: production admin portal for an export ERP, built entirely on the merged REST APIs.
+
+> **Status.** This began as a design-only document and was accepted as the portal's
+> architecture. Much of it has since shipped — the design system of §26, the data layer of
+> §17–19, and the screens of §7–§14 in large part — and the four findings in §0 that shaped it
+> have mostly been resolved by that work. Sections are kept at their original numbers because
+> the code cites them (`packages/ui/src/tokens.css` names §26). Each section now states what
+> is built and what remains, so the document describes the portal rather than a plan for it.
+> It remains documentation: nothing here grants permission or changes behaviour.
+
+---
+
+## The rule that outranks everything below
+
+**TRIYARA is a managed B2B intermediary. Buyers and suppliers never connect directly.**
+
+Every RFQ, quotation, negotiation and message passes through TRIYARA. No screen, endpoint,
+payload, export or notification described in this document may put a buyer and a supplier in
+contact with each other, or disclose one party's identity or contact details to the other.
+This is the product, not a setting: a platform where the two sides can reach each other has
+no intermediary left to be.
+
+What this forbids, concretely:
+
+- **No counterparty identity.** A buyer is never shown which supplier quoted, was invited, or
+  was awarded. A supplier is never shown which buyer a requirement came from.
+- **No contact details, ever**, in either direction — no email, phone, address or contact
+  person, including inside documents, attachments and file names.
+- **No direct channel.** There is no buyer↔supplier messaging, no shared thread, no meeting
+  invite, no CC. Communication is buyer↔TRIYARA and TRIYARA↔supplier, always as two separate
+  conversations.
+- **No inference, either.** A single-supplier bid comparison, a document retaining its
+  originator's name, or a notification quoting a counterparty's text each leak identity
+  without naming it. Treat derived disclosure as disclosure.
+
+The repository already enforces this, and these are the places that do it — change any of them
+only deliberately:
+
+| Enforcement point                           | What it does                                                                                                                                                                            |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RoleName.EXTERNAL_PARTY` (`schema.prisma`) | One role for both parties, holding **no** CASL abilities. `buildAbilityFor` has no branch for it, so an external login reaches nothing.                                                 |
+| `buyer-portal.service.ts`                   | Buyer-facing reads are **ownership**, not capability. `awardedSupplierId` and the supplier list are omitted as "the other side of the intermediary".                                    |
+| `portal-context.service.ts`                 | `PortalPartyType` is the single member `'BUYER'`. An account carrying a supplier profile is **refused**, and a buyer-and-supplier account is refused as ambiguous rather than resolved. |
+| Separate read path, not a shared service    | The portal does not reuse `rfqService.list`; granting `EXTERNAL_PARTY` an ability would hand one buyer every other buyer's RFQs, since those rules carry no record-level conditions.    |
+
+**What the rule does not say.** It governs what each _external party_ can reach. TRIYARA's own
+staff see both sides — that is the job, and this admin portal is the surface for it. An
+`/accounts/:id` screen carrying both a buyer tab and a supplier tab (§2) is correct: an Account
+may hold either profile or both, and staff compare them to broker the deal. The boundary is
+between a party and its counterparty, never between staff and the records they work.
+
+So the test to apply to any screen is one question: **could an external party end up on the
+other side of this, directly or by inference?** Internal screens answer no by construction,
+because an external login reaches none of them. Anything under `(portal)/`, any export, any
+document a party can download and any message a party receives has to answer it explicitly.
+
+A supplier-facing portal does not exist today and is deferred until suppliers have accounts.
+When it is built it inherits this rule in full and symmetrically: the mirror of every bullet
+above. Any proposal that relaxes it is a change to what TRIYARA is and belongs to the business,
+not to a screen.
 
 ---
 
 ## 0. What this design is built on (verified, not assumed)
 
-Everything below is grounded in the repository at `main`. Four findings change the shape of
-the design, so they lead rather than hide in an appendix.
+Four findings shaped this design. Three have since been resolved by the work that implemented
+it; they are kept because they explain why the design looks as it does, each marked with its
+current state.
 
-| #      | Finding                                                                                                                                                                                                                                                                                    | Consequence                                                                                                        |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| **F1** | **`@triyara/ui` contains one function — `cn()`.** There is no design system, no primitives, no tokens beyond a few Tailwind colours (`navy-deep`, `gold`).                                                                                                                                 | §26 is _build a design system_, not _integrate one_. This is the critical path for every screen.                   |
-| **F2** | **`apps/web` has no data-fetching, form, or table library.** Dependencies are `next`, `next-auth`, `react`, `zod` and workspace packages. Existing pages are React Server Components calling services directly.                                                                            | §17–19 are net-new dependency decisions. The portal introduces a client-side data layer that does not exist today. |
-| **F3** | **`EXPORT_MANAGER` cannot create or edit products.** The CASL matrix grants it create/update on `Account`, `SupplierProfile`, `BuyerProfile`, `Contact`, `Address`, `Document`, `Note`, `Activity` — **`ReferenceData` is absent**, and the entire catalog is governed by `ReferenceData`. | §6 documents this. It is a genuine product tension, not a bug to route around in the UI. Flagged for a decision.   |
-| **F4** | **No role except ADMIN has `delete` on anything.** `EXPORT_MANAGER` has create/update only.                                                                                                                                                                                                | Every destructive control in the portal is ADMIN-only. Simplifies §6 and the table row-action design.              |
+| #      | Finding (as written)                                                                                                                                          | Status now                                                                                                                                                                                                                                |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **F1** | **`@triyara/ui` contains one function — `cn()`.** No design system, no primitives, no tokens beyond a few Tailwind colours (`navy-deep`, `gold`).             | **Resolved.** `@triyara/ui` is now a design system: `tokens.css`, `tokens.ts`, ~30 primitives and a `layout/` set (app shell, sidebar, top bar, user menu, organization switcher). §26 was built as specified.                            |
+| **F2** | **`apps/web` has no data-fetching, form, or table library.** Dependencies are `next`, `next-auth`, `react`, `zod` and workspace packages.                     | **Resolved.** `@tanstack/react-query`, `react-hook-form` + `@hookform/resolvers` and `lucide-react` are direct dependencies. Tables are the in-repo `data-table` primitive — no table library was added.                                  |
+| **F3** | **The exporter role cannot create or edit products**, because the catalog was governed by `ReferenceData` and that subject was absent from the role's grants. | **Still true, for a different reason.** The catalog now has its own `Product` and `Category` subjects, and those are absent from `EXPORTER` too. The tension is unchanged; the recommendation below is restated against the new subjects. |
+| **F4** | **No role except ADMIN has `delete` on anything.** The exporter role has create/update only.                                                                  | **Still true.** `delete` reaches ADMIN only through `manage all`; every later subject split preserved this deliberately. Every destructive control in the portal stays ADMIN-only.                                                        |
 
-Two further facts:
+Two further facts, also updated:
 
-- **The current shell is a marketing-styled dark layout** — centred `max-w-6xl`, navy/gold, a
-  top nav of four links. It is not an ERP chrome. §3 addresses coexistence.
-- **The APIs have known gaps** (§30 defers screens that depend on them): no supplier-invitation
-  endpoint on RFQ, no revise / replace-items / set-conditions endpoint on Quotation, and no
-  service surface at all for quotation sourcing options.
+- **The shell.** The marketing-styled dark layout this document was written against has been
+  replaced for authenticated routes by the `@triyara/ui` app shell. §3's coexistence problem is
+  largely historical.
+- **The API gaps named below have been closed.** `rfqs/:id/suppliers` and
+  `rfqs/:id/suppliers/:participationId` provide supplier invitation and participation;
+  `quotations/:id/revise`, `/items` and `/conditions` provide revise, replace-items and
+  set-conditions; `v1/audit` provides the audit read. Quotation sourcing is served from
+  `quotation.service.ts`. Dashboard aggregates exist at `v1/dashboard/summary` and
+  `v1/dashboard/trends`.
+
+**A naming correction that matters.** This document calls the staff role `EXPORT_MANAGER`
+throughout. The role is **`EXPORTER`** (`RoleName` in `schema.prisma`). `EXPORT_MANAGER` is a
+real enum value, but it belongs to `SupplierContactRole` — the functional role of a _contact at
+a supplier_, used for routing. The two are unrelated, and conflating them in a permissions
+discussion is actively misleading, so the role is named `EXPORTER` below.
 
 ---
 
@@ -155,6 +225,8 @@ RootLayout                    html, fonts, providers, theme
     └─ AbilityProvider        CASL ability built from the session, read-only
        └─ ToastRegion         aria-live, single instance
           ├─ (auth)/layout    centred card, no chrome
+          ├─ (public)/        unauthenticated marketing and registration
+          ├─ (portal)/layout  EXTERNAL PARTY SURFACE — see the managed-B2B rule
           └─ (app)/layout     AppShell
                 ├─ Sidebar            primary nav, collapsible, persistent
                 ├─ TopBar             breadcrumb · global search · notifications · user menu
@@ -163,6 +235,13 @@ RootLayout                    html, fonts, providers, theme
                 │    └─ PageBody      the screen
                 └─ DetailDrawer       optional right-hand panel, route-driven
 ```
+
+**`(portal)` postdates this document and is the one group where the managed-B2B rule is load-
+bearing.** It is the buyer's own surface — `portal/requirements`, `portal/quotations`,
+`portal/documents` — and it is deliberately _not_ built on the staff shell or the staff
+services. Everything it reads comes from `buyer-portal.service.ts`, authorized by record
+ownership. Nothing in `(app)` should ever be reused there without checking what it would
+disclose: the staff screens assume a reader who is allowed to see both sides.
 
 **The shell changes.** The current top-nav layout suits five destinations; the portal has
 roughly thirty. A **persistent left sidebar** is the right structure for an ERP: it keeps the
@@ -266,47 +345,79 @@ revocation semantics. These exist in `/api/v1/auth/*` and are surfaced as admin 
 
 ## 6. Authorization matrix
 
-Derived from `packages/auth/src/abilities.ts` as it exists today.
+Derived from `packages/auth/src/abilities.ts`. **Updated:** the subject list has grown
+considerably since this was first written. RFQs and quotations were authorized as `Account`,
+the catalog as `ReferenceData`, the supplier master as `SupplierProfile`, and both audit trails
+as `Organization`. Each now has its own subject. Those splits were deliberately
+behaviour-preserving — no role gained or lost anything — except the `Supplier` split, which
+re-granted `EXPORTER` explicitly to keep its answer the same.
 
-| Subject                                            | ADMIN | EXPORT_MANAGER | VERIFIER | READ_ONLY |
-| -------------------------------------------------- | ----- | -------------- | -------- | --------- |
-| `all` (read)                                       | ✔     | ✔              | ✔        | ✔         |
-| `Account` create/update                            | ✔     | ✔              | —        | —         |
-| `SupplierProfile` create/update                    | ✔     | ✔              | —        | —         |
-| `BuyerProfile`, `Contact`, `Address` create/update | ✔     | ✔              | —        | —         |
-| `Document`, `Note`, `Activity` create              | ✔     | ✔              | ✔        | —         |
-| `Verification` verify/update                       | ✔     | —              | ✔        | —         |
-| **`ReferenceData` create/update**                  | ✔     | **—**          | —        | —         |
-| **`delete` (any subject)**                         | ✔     | **—**          | —        | —         |
-| `User`, `Organization` manage                      | ✔     | —              | —        | —         |
+| Subject                                            | ADMIN | EXPORTER | VERIFIER | READ_ONLY | EXTERNAL_PARTY |
+| -------------------------------------------------- | ----- | -------- | -------- | --------- | -------------- |
+| `all` (read)                                       | ✔     | ✔        | ✔        | ✔         | **—**          |
+| `Account` create/update                            | ✔     | ✔        | —        | —         | —              |
+| `SupplierProfile` create/update                    | ✔     | ✔        | —        | —         | —              |
+| `BuyerProfile`, `Contact`, `Address` create/update | ✔     | ✔        | —        | —         | —              |
+| `Document`, `Note`, `Activity` create              | ✔     | ✔        | ✔        | —         | —              |
+| `Verification` verify/update                       | ✔     | —        | ✔        | —         | —              |
+| `RFQ`, `Quotation` create/update                   | ✔     | ✔        | —        | —         | —              |
+| `Supplier` create/update                           | ✔     | ✔        | —        | —         | —              |
+| `QuoteRequest` update _(no role may create)_       | ✔     | ✔        | —        | —         | —              |
+| **`Product`, `Category` create/update**            | ✔     | **—**    | —        | —         | —              |
+| **`AuditLog` (manage, not read)**                  | ✔     | **—**    | —        | —         | —              |
+| **`delete` (any subject)**                         | ✔     | **—**    | —        | —         | —              |
+| `User`, `Organization` manage                      | ✔     | —        | —        | —         | —              |
+
+`EXTERNAL_PARTY` is in the table to be explicit that it holds **nothing**, `read all`
+included — see the managed-B2B rule above. Buyer portal reads are authorized by record
+ownership in `buyer-portal.service.ts`, not by any ability here.
+
+Two subjects are worth singling out. `AuditLog` stays at `manage` rather than `read`
+deliberately: every internal role holds `read all`, so a `read AuditLog` rule would hand both
+trails to EXPORTER, VERIFIER and READ_ONLY, and the trail carries before/after payloads for
+every entity in the tenant. `QuoteRequest` has no `create` for any role, because the only way
+an intake record exists is a member of the public submitting one; junk is REJECTED with a
+reason rather than deleted.
 
 **Mapped to modules** (each module's governing subject is fixed in its service):
 
-| Module          | Subject           | Who can write                                       |
-| --------------- | ----------------- | --------------------------------------------------- |
-| Product catalog | `ReferenceData`   | **ADMIN only**                                      |
-| Suppliers       | `SupplierProfile` | ADMIN, EXPORT_MANAGER                               |
-| RFQs            | `Account`         | ADMIN, EXPORT_MANAGER                               |
-| Quotations      | `Account`         | ADMIN, EXPORT_MANAGER (+ ADMIN for gated approvals) |
-| Verifications   | `Verification`    | ADMIN, VERIFIER                                     |
+| Module                   | Subject               | Who can write                                 |
+| ------------------------ | --------------------- | --------------------------------------------- |
+| Product catalog          | `Product`, `Category` | **ADMIN only**                                |
+| Specifications, tags     | `ReferenceData`       | **ADMIN only**                                |
+| Supplier master          | `Supplier`            | ADMIN, EXPORTER                               |
+| Account supplier profile | `SupplierProfile`     | ADMIN, EXPORTER                               |
+| RFQs                     | `RFQ`                 | ADMIN, EXPORTER                               |
+| Quotations               | `Quotation`           | ADMIN, EXPORTER (+ ADMIN for gated approvals) |
+| Quote request intake     | `QuoteRequest`        | ADMIN, EXPORTER (update only)                 |
+| Verifications            | `Verification`        | ADMIN, VERIFIER                               |
+| Audit, login attempts    | `AuditLog`            | ADMIN only (read included)                    |
 
 ### Two findings that need a decision, not a workaround
 
-**F3 — an export manager cannot add a product.** They can raise an RFQ for a product, source
-it, quote it and win it, but cannot create the catalog entry it hangs off. In an export
-business the catalog is operational data, not reference data, and this will surface on day one
-as "why do I need an admin to add a new grade of turmeric?" The portal cannot fix this — the
-grant lives in the frozen ability matrix. **Recommendation: grant `EXPORT_MANAGER`
-create/update on `ReferenceData`,** as a separate, reviewed change to `abilities.ts` before
-the catalog screens ship. Until then the product create/edit UI is ADMIN-only and the design
-assumes that.
+**F3 — an exporter cannot add a product.** They can raise an RFQ for a product, source it,
+quote it and win it, but cannot create the catalog entry it hangs off. In an export business
+the catalog is operational data, not reference data, and this surfaces on day one as "why do I
+need an admin to add a new grade of turmeric?" The portal cannot fix this — the grant lives in
+the ability matrix.
 
-**F4 — quotation approval has a second, invisible gate.** `manage Account` is additionally
-required to approve a quotation at or above the value threshold or below the margin floor.
-Neither the ability object nor the client can evaluate this, because the margin is redacted
-from non-ADMIN callers — the client literally cannot see the number the gate is applied to.
-The Approve button is therefore **shown** to EXPORT_MANAGER and the 403 is handled as a
-first-class outcome (§11), not an error state.
+**Recommendation, restated against the current subjects: grant `EXPORTER` create/update on
+`Product` and `Category`.** When this was first written the catalog was governed by
+`ReferenceData`, and the recommendation named that subject; granting it today would also hand
+over specification definitions and tag vocabularies, which is more than intended and is
+precisely why those subjects were split apart. `ReferenceData` should stay ADMIN-only.
+
+This remains an open decision and a change to `abilities.ts`, which is out of scope for a
+documentation revision. Until it is made, the product create/edit UI is ADMIN-only and the
+design assumes that. Note that the catalog screens have since shipped under that assumption,
+so this is now a live operational constraint rather than a pre-launch question.
+
+**F4 — quotation approval has a second, invisible gate.** `manage Quotation` (reachable only
+through ADMIN's `manage all`) is additionally required to approve a quotation at or above the
+value threshold or below the margin floor. Neither the ability object nor the client can
+evaluate this, because the margin is redacted from non-ADMIN callers — the client literally
+cannot see the number the gate is applied to. The Approve button is therefore **shown** to
+EXPORTER and the 403 is handled as a first-class outcome (§11), not an error state.
 
 **Cost and margin redaction.** `costTotal`, `marginPercent` and per-line `unitCost` arrive as
 `null` for non-ADMIN. The UI renders a locked affordance ("Visible to administrators"), never
@@ -317,28 +428,34 @@ first-class outcome (§11), not an error state.
 ## 7. Dashboard architecture
 
 The dashboard answers one question: **what needs me today?** It is a work queue, not a BI
-surface. The APIs expose no aggregate endpoints, and inventing client-side roll-ups over
-paginated lists would be both slow and wrong.
+surface.
+
+**Updated:** this section was written when the APIs exposed no aggregate endpoints, which is
+why the cards below are built from filtered list queries. Two aggregate endpoints now exist —
+`v1/dashboard/summary` and `v1/dashboard/trends` — and counts and trends should come from them
+rather than from list queries read for their total. The reasoning that stands is the original
+one: client-side roll-ups over paginated lists are both slow and wrong. The work-queue framing
+and the independent-card composition are unaffected.
 
 **Composition — a grid of independent, independently-loading cards.** Each owns its query, its
 skeleton and its error state; one failing card does not blank the page.
 
-| Card                     | Source                                                                          | Roles                 |
-| ------------------------ | ------------------------------------------------------------------------------- | --------------------- |
-| My approvals             | `/api/rfqs?status=PENDING_APPROVAL` + `/api/quotations?status=PENDING_APPROVAL` | ADMIN, EXPORT_MANAGER |
-| Quotations expiring soon | `/api/quotations?status=SENT&validBefore=<+7d>&currentOnly=true`                | all                   |
-| RFQs closing soon        | `/api/rfqs?status=ISSUED&deadlineBefore=<+7d>`                                  | all                   |
-| Awaiting supplier bids   | `/api/rfqs?status=IN_PROGRESS`                                                  | all                   |
-| Verification queue       | `/api/v1/verifications?assignedTo=me`                                           | VERIFIER, ADMIN       |
-| Certifications lapsing   | `/api/suppliers/certifications` + supplier detail                               | ADMIN, EXPORT_MANAGER |
-| Recent activity          | `/api/v1/activities?limit=10`                                                   | all                   |
-| Catalog snapshot         | `/api/suppliers/countries`, `/api/catalog/products?limit=1` (count from `meta`) | all                   |
+| Card                     | Source                                                                          | Roles           |
+| ------------------------ | ------------------------------------------------------------------------------- | --------------- |
+| My approvals             | `/api/rfqs?status=PENDING_APPROVAL` + `/api/quotations?status=PENDING_APPROVAL` | ADMIN, EXPORTER |
+| Quotations expiring soon | `/api/quotations?status=SENT&validBefore=<+7d>&currentOnly=true`                | all             |
+| RFQs closing soon        | `/api/rfqs?status=ISSUED&deadlineBefore=<+7d>`                                  | all             |
+| Awaiting supplier bids   | `/api/rfqs?status=IN_PROGRESS`                                                  | all             |
+| Verification queue       | `/api/v1/verifications?assignedTo=me`                                           | VERIFIER, ADMIN |
+| Certifications lapsing   | `/api/suppliers/certifications` + supplier detail                               | ADMIN, EXPORTER |
+| Recent activity          | `/api/v1/activities?limit=10`                                                   | all             |
+| Catalog snapshot         | `/api/suppliers/countries`, `/api/catalog/products?limit=1` (count from `meta`) | all             |
 
 **Counts come from `meta`, not from `data.length`.** Requesting `limit=1` and reading the
 pagination metadata is one cheap round trip; fetching 100 rows to call `.length` is not.
 
 **Role-aware by composition.** The card registry is filtered by ability before render — the
-dashboard is a different page for a VERIFIER than for an EXPORT_MANAGER, not the same page
+dashboard is a different page for a VERIFIER than for an EXPORTER, not the same page
 with holes.
 
 **Deferred:** trend charts, revenue roll-ups, conversion funnels. These need aggregate
@@ -479,7 +596,7 @@ Two things the pricing tab must render correctly because they look wrong otherwi
 - **Discounts** are charges with `isDeduction`, shown as negative in the chain and summarised
   separately in `discountTotal`.
 
-**The Approve button and the invisible gate.** For EXPORT_MANAGER the button is shown and may
+**The Approve button and the invisible gate.** For EXPORTER the button is shown and may
 return **403**. That is a designed outcome: the dialog resolves to _"This quotation needs
 administrator approval — it is above the value threshold or below the margin floor."_ with a
 "Request administrator review" action, not a red error toast. The client cannot pre-empt this
@@ -903,16 +1020,22 @@ every hit is in one directory per module. That is what makes the API surface aud
 
 ## 26. Design system integration
 
-**This is the critical path. There is no design system today (F1) — `@triyara/ui` exports
-`cn()` and nothing else.** Every screen in §7–§14 depends on primitives that do not exist. If
-this is not sequenced first, each screen invents its own button and the portal ends up
-visually incoherent and impossible to restyle.
+**Built (F1 resolved).** This was the critical path when written, and it was sequenced first as
+recommended. `@triyara/ui` is now the design system: `tokens.css` and `tokens.ts`, ~30
+primitives, and a `layout/` set. The section is kept because it records the decisions the
+implementation followed, and because `tokens.css` cites it by number.
 
-**Recommendation: shadcn/ui pattern on Radix + Tailwind.** Components are copied into
-`components/ui/` and owned by the project rather than imported from a versioned package. For a
-system that needs to match an established brand, ownership beats upstream defaults, and Radix
-supplies the accessibility behaviour (focus traps, roving tabindex, ARIA wiring) that is
-expensive and easy to get wrong.
+**The recommendation was adopted: shadcn/ui pattern on Radix + Tailwind.** Components are owned
+in-repo rather than imported from a versioned component package — `@triyara/ui` depends on the
+individual `@radix-ui/react-*` primitives plus `class-variance-authority`, `tailwind-merge`,
+`clsx`, `cmdk` and `lucide-react`. For a system that needs to match an established brand,
+ownership beats upstream defaults, and Radix supplies the accessibility behaviour (focus traps,
+roving tabindex, ARIA wiring) that is expensive and easy to get wrong.
+
+One refinement the implementation made: components live in the shared `@triyara/ui` workspace
+package, not in `apps/web/components/ui/`, so the portal and any future surface consume the
+same primitives. `@triyara/ui` is presentational only — nothing in it knows about the domain,
+the router or the API.
 
 **Tokens first, components second.** Colour, spacing, radius, typography, elevation and motion
 are defined as CSS custom properties consumed by Tailwind. The existing `navy-deep` / `gold`
@@ -1012,7 +1135,7 @@ disagree with the API is tested against fiction.
 
 1. Product → supplier → RFQ → invite → publish → bid → compare → award
 2. RFQ → quotation → approve → send → accept
-3. Approval gate: EXPORT_MANAGER hits 403 on a high-value quotation; ADMIN approves it
+3. Approval gate: EXPORTER hits 403 on a high-value quotation; ADMIN approves it
 4. Concurrency: two sessions edit one RFQ; the second gets the 412 dialog and recovers
 5. Tenancy: a record from another organization returns 404, in list, detail and workflow
 
@@ -1028,17 +1151,25 @@ Postgres, which already exists in the pipeline.
 
 Sequenced by dependency, not by visibility. Each wave is shippable.
 
+**Progress.** Waves 0–2 are delivered, and much of 3–6 with them: the foundation of Wave 1,
+the catalog screens, and route-backed screens for suppliers, RFQs, quotations (including
+revise, items and conditions), accounts, quote-request intake, documents, notifications,
+activity, and the admin segment (users, audit, organization, reference data, access requests).
+The buyer portal under `(portal)/` is additional to this plan and postdates it. What remains is
+best read off the repository rather than this list; the waves are kept for the dependency
+reasoning, which is what made them useful.
+
 ### Wave 0 — Backend gaps (blocks later waves; small, in the existing pattern)
 
-Not portal work, but the portal cannot be completed without it. Sequenced first because each
-item blocks a screen:
+Not portal work, but the portal could not be completed without it. **All three endpoint gaps
+are now closed**; the decision is still open.
 
-| Gap                                                    | Blocks                                                         |
-| ------------------------------------------------------ | -------------------------------------------------------------- |
-| RFQ supplier invitation (`invite`, `setParticipation`) | RFQ publish flow (§10) — without it, no RFQ reaches ISSUED     |
-| Quotation `revise`, `replaceItems`, `setConditions`    | Quotation editing (§11) — without it the module is read-mostly |
-| Audit log read endpoint                                | Audit UI and per-entity history (§14)                          |
-| **Decision: `EXPORT_MANAGER` → `ReferenceData`**       | Whether catalog screens are usable by non-admins (§6, F3)      |
+| Gap                                                    | Blocks                                                         | Status                                                                   |
+| ------------------------------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| RFQ supplier invitation (`invite`, `setParticipation`) | RFQ publish flow (§10) — without it, no RFQ reaches ISSUED     | **Closed** — `rfqs/:id/suppliers`, `rfqs/:id/suppliers/:participationId` |
+| Quotation `revise`, `replaceItems`, `setConditions`    | Quotation editing (§11) — without it the module is read-mostly | **Closed** — `quotations/:id/revise`, `/items`, `/conditions`            |
+| Audit log read endpoint                                | Audit UI and per-entity history (§14)                          | **Closed** — `v1/audit`, with its own `AuditLog` subject (ADMIN only)    |
+| **Decision: `EXPORTER` → `Product` + `Category`**      | Whether catalog screens are usable by non-admins (§6, F3)      | **Still open** — and now live, since the catalog screens have shipped    |
 
 ### Wave 1 — Foundation (no user-visible features; everything depends on it)
 
@@ -1084,23 +1215,37 @@ performance pass against §28 budgets · full accessibility audit.
 
 ## Open questions for decision
 
-1. **`EXPORT_MANAGER` and the catalog (F3).** Grant `ReferenceData` create/update, or accept
-   that only administrators maintain the product catalog? This changes who can use Wave 2.
-2. **Design system ownership.** Own the primitives in-repo (recommended), or adopt a
-   third-party component library and accept its opinions?
+1. **`EXPORTER` and the catalog (F3).** Grant `Product` + `Category` create/update, or accept
+   that only administrators maintain the product catalog? **Still open, and now live** — the
+   catalog screens have shipped ADMIN-only. `ReferenceData` is no longer the right subject to
+   grant: it would also hand over specification definitions and tag vocabularies.
+2. ~~**Design system ownership.**~~ **Decided:** primitives owned in-repo, in `@triyara/ui`, on
+   Radix + Tailwind (§26).
 3. **Mobile scope.** Is approve-and-review sufficient (recommended), or is full editing on
-   tablets a requirement?
-4. **Audit retention and access.** Is the audit log ADMIN-only, or should an export manager see
-   history for records they own?
+   tablets a requirement? Still open.
+4. **Audit access.** **Partly decided:** both trails sit behind the `AuditLog` subject at
+   `manage`, so ADMIN only — deliberately, because every internal role holds `read all` and the
+   trail carries before/after payloads for the whole tenant. Whether an exporter should see
+   history for records they own is still open, and now needs record-level conditions rather
+   than a subject grant.
 5. **Realtime.** Is 60 s polling acceptable for notifications and approval queues, or is push
-   required? This decision is contained today and gets expensive later.
+   required? Still open, and still contained.
+6. **Supplier portal.** Deferred until suppliers have accounts — `PortalPartyType` is
+   deliberately the single member `'BUYER'`. When it is built it inherits the managed-B2B rule
+   symmetrically, and it needs the record-level authorization that `EXTERNAL_PARTY` still
+   lacks.
 
 ---
 
 ## Constraints honoured
 
-- **No implementation, no code.** Design only.
-- **No backend redesign.** The four Wave 0 items are additive endpoints over existing services,
-  identified as blockers rather than proposed as changes to what exists.
-- **Every screen maps to merged REST APIs.** Where an API does not exist, the screen is
-  deferred and the gap is named — not designed around with a fiction.
+- **Documentation only.** This revision changes no code, no permissions and no behaviour. The
+  decisions it records as open — F3 above especially — stay open.
+- **No backend redesign.** The Wave 0 items were additive endpoints over existing services,
+  identified as blockers rather than proposed as changes to what exists. All three have since
+  been built that way.
+- **Every screen maps to merged REST APIs.** Where an API did not exist, the screen was
+  deferred and the gap named — not designed around with a fiction. Those gaps are now closed.
+- **Buyers and suppliers never connect directly.** Every screen, payload and notification in
+  this document keeps TRIYARA between the two sides. See the managed-B2B rule at the top, which
+  outranks everything here.
