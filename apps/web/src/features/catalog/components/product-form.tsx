@@ -26,6 +26,7 @@ import { type CreateProductDto, createProductSchema, PRODUCT_STATUSES } from '@t
 import { ShieldAlert } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import type { z } from 'zod'
 
@@ -93,6 +94,26 @@ export function ProductForm({ product, version }: ProductFormProps) {
     },
   })
 
+  /**
+   * The version these values came from, frozen with them.
+   *
+   * `STALE_TIME.detail` is 0, so the edit page refetches on every mount and
+   * React Query serves the cached record first - `isPending` is already false.
+   * The form is therefore mounted from the stale snapshot and re-rendered with
+   * the fresh one. `defaultValues` is read once, so the fields keep the stale
+   * values while the `version` prop advances underneath them.
+   *
+   * Reading `version` at submit time then paired stale values with the CURRENT
+   * version: an If-Match the server accepts, overwriting somebody else's edit
+   * with no 412 and no warning. Freezing it here keeps values and version one
+   * snapshot, so the mismatch produces the 412 the design already intends and
+   * `describeApiError` renders as "this record changed while you were editing".
+   *
+   * The fix is to stop handing optimistic concurrency a version its values
+   * never matched - not to add a second check in front of it.
+   */
+  const [loadedVersion] = useState(() => version ?? product?.version)
+
   const {
     register,
     handleSubmit,
@@ -139,7 +160,8 @@ export function ProductForm({ product, version }: ProductFormProps) {
       if (isEdit && product) {
         const result = await update.mutateAsync({
           dto: values,
-          version: version ?? product.version,
+          // `loadedVersion`, not the current prop - see the note above.
+          version: loadedVersion ?? product.version,
         })
         toast.success('Product saved')
         router.push(`/catalog/products/${result.product.id}`)
