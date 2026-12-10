@@ -909,20 +909,52 @@ describe.skipIf(!process.env.DATABASE_URL)('catalog API (integration, real Postg
       expect(parent.id).toBeTruthy()
     })
 
-    it('writes one audit row for a refused restore: none', async () => {
+    it('leaves nothing behind when it refuses: no audit row, no version bump', async () => {
       const { child } = await deletedPair()
-      const before = await prisma.auditLog.count({
+      const auditBefore = await prisma.auditLog.count({
         where: { entityType: 'Category', entityId: child.id, action: 'category.restored' },
       })
+      const rowBefore = await prisma.category.findUniqueOrThrow({ where: { id: child.id } })
 
       expect((await restore(child.id, 2)).status).toBe(409)
 
-      const after = await prisma.auditLog.count({
+      // The guard sits inside the same transaction as the write, so a refusal
+      // has to be a complete no-op - not a partial one. All three of these have
+      // bitten real systems: an audit row claiming a restore that did not
+      // happen, a version bumped so the caller's next If-Match fails for the
+      // wrong reason, and a row left half-restored.
+      const auditAfter = await prisma.auditLog.count({
         where: { entityType: 'Category', entityId: child.id, action: 'category.restored' },
       })
-      // The guard sits inside the transaction, so a refusal must leave no audit
-      // trail claiming the restore happened.
-      expect(after).toBe(before)
+      const rowAfter = await prisma.category.findUniqueOrThrow({ where: { id: child.id } })
+
+      expect(auditAfter, 'no audit row claiming the restore happened').toBe(auditBefore)
+      expect(rowAfter.version, 'version untouched, so retrying with v2 still works').toBe(
+        rowBefore.version,
+      )
+      expect(rowAfter.deletedAt, 'still deleted').not.toBeNull()
+    })
+
+    /**
+     * Which failure a caller hears when two things are wrong at once.
+     *
+     * The guard runs before the version-gated write, so a stale `If-Match` on a
+     * child whose parent is deleted answers 409 rather than 412. That is pinned
+     * deliberately rather than left to chance: `delete` already orders its own
+     * constraint the same way, ahead of the version check, and a caller who
+     * fixes the parent and retries gets the 412 next. Flipping the order would
+     * be defensible - a stale version means the whole view may be stale - but it
+     * would make restore disagree with delete, which is the worse outcome.
+     */
+    it('reports the hierarchy conflict ahead of a stale version', async () => {
+      const { child } = await deletedPair()
+
+      const res = await restore(child.id, 99)
+
+      expect(res.status).toBe(409)
+      expect((await body(res)).errors).toEqual([
+        { code: 'CONFLICT', message: 'Restore the parent category first.' },
+      ])
     })
 
     /**
